@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { search, fmtCount, fmtBytes, type Pkg, type Trend, type BrewInfo, type Storage } from "./api";
 import { categorize } from "./categories";
 import { fraction, stepLabel, type Progress } from "./progress";
+import appIcon from "../src-tauri/icons/icon.png";
 
 export type PkgState = "installed" | "outdated" | "available";
 export type View = "overview" | "discover" | "installed" | "updates" | "adopt";
@@ -431,7 +432,11 @@ export function Overview({ brew, brewLoading, counts, store, cleaning, categorie
   onClear: () => void;
 }) {
   const total = store ? store.downloads + store.old + store.logs : 0;
-  const seg = (v: number, c: string) => <i style={{ flexBasis: `${total ? (v / total) * 100 : 0}%`, background: c }} />;
+  const legend: [string, number, string][] = [
+    ["Downloads", store?.downloads ?? 0, "var(--accent)"],
+    ["Old versions", store?.old ?? 0, "var(--orange)"],
+    ["Logs", store?.logs ?? 0, "var(--text3)"],
+  ];
   return (
     <>
       <h1 className="lt">Overview</h1>
@@ -455,15 +460,11 @@ export function Overview({ brew, brewLoading, counts, store, cleaning, categorie
         <div className="ghdr">Storage <span>{!store ? "Measuring…" : total ? `${fmtBytes(total)} can be freed` : "Nothing to clear"}</span></div>
         <Group>
           <div className="stor">
-            <div className="stack" role="img" aria-label={store ? `Downloads ${fmtBytes(store.downloads)}, old versions ${fmtBytes(store.old)}, logs ${fmtBytes(store.logs)}` : "Measuring"}>
-              {seg(store?.downloads ?? 0, "var(--accent)")}
-              {seg(store?.old ?? 0, "var(--orange)")}
-              {seg(store?.logs ?? 0, "var(--text3)")}
+            <div className="stack" role="img" aria-label={store ? legend.map(([n, v]) => `${n} ${fmtBytes(v)}`).join(", ") : "Measuring"}>
+              {legend.map(([n, v, c]) => <i key={n} style={{ flexBasis: `${total ? (v / total) * 100 : 0}%`, background: c }} />)}
             </div>
             <div className="legend">
-              <span><i style={{ background: "var(--accent)" }} />Downloads {fmtBytes(store?.downloads ?? 0)}</span>
-              <span><i style={{ background: "var(--orange)" }} />Old versions {fmtBytes(store?.old ?? 0)}</span>
-              <span><i style={{ background: "var(--text3)" }} />Logs {fmtBytes(store?.logs ?? 0)}</span>
+              {legend.map(([n, v, c]) => <span key={n}><i style={{ background: c }} />{n} {fmtBytes(v)}</span>)}
             </div>
           </div>
           <div className="row" style={{ borderTop: "0.5px solid var(--sep)" }}>
@@ -506,7 +507,7 @@ export function ClearAlert({ store, onCancel, onConfirm }: { store: Storage; onC
     <>
       <div className="scrim" onClick={onCancel} />
       <div className="alert glass-hi" role="alertdialog" aria-labelledby="alert-t">
-        <span className="appico"><Icon k="mug" sw={1.8} /></span>
+        <img className="appico" src={appIcon} alt="" />
         <b id="alert-t">Clear {fmtBytes(store.downloads + store.old + store.logs)} of Homebrew cache?</b>
         <p>Downloaded bottles, installers and old versions will be removed. Installed packages keep working. Brew downloads files again when it needs them.</p>
         <div className="btns">
@@ -588,7 +589,7 @@ export function Onboarding({ onInstall, onRecheck, onSkip, checking }: { onInsta
   return (
     <div className="onb" data-tauri-drag-region>
       <div>
-        <span className="appico"><Icon k="mug" sw={1.8} /></span>
+        <img className="appico" src={appIcon} alt="" />
         <h1>Homebrew is needed</h1>
         <p>BrewStore installs and updates packages through Homebrew, which isn’t on this Mac yet. It’s free and takes a few minutes. You can browse the catalog without it.</p>
         {opened && <p>Finish the installer in the Terminal window that opened, then check again.</p>}

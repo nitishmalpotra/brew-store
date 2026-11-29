@@ -161,8 +161,8 @@ export function adoptable(apps: string[], catalog: Pkg[], installedCasks: Set<st
   return out.sort((a, b) => a.app.localeCompare(b.app));
 }
 
-export type LineEvt = { id: number; stream: string; text: string };
-export type DoneEvt = { id: number; code: number; success: boolean };
+export type LineEvt = { id: number; text: string };
+export type DoneEvt = { id: number; success: boolean };
 
 /** Start a streaming brew command; calls onLine per output line, onDone at the end. */
 export async function runStream(args: string[], onLine: (l: LineEvt) => void, onDone: (d: DoneEvt) => void): Promise<void> {

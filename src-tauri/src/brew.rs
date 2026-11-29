@@ -32,15 +32,23 @@ fn brew() -> Command {
 #[derive(Clone, serde::Serialize)]
 struct LineEvt {
     id: u64,
-    stream: &'static str,
     text: String,
 }
 
 #[derive(Clone, serde::Serialize)]
 struct DoneEvt {
     id: u64,
-    code: i32,
     success: bool,
+}
+
+/// Bring Terminal forward and run `script` in a new window (for anything that needs a password).
+fn in_terminal(script: &str) -> Result<(), String> {
+    Command::new("osascript")
+        .args(["-e", r#"tell application "Terminal" to activate"#, "-e"])
+        .arg(format!(r#"tell application "Terminal" to do script "{script}""#))
+        .status()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Run a brew subcommand, streaming each output line to the webview as it arrives.
@@ -49,8 +57,8 @@ struct DoneEvt {
 pub fn brew_run(app: AppHandle, args: Vec<String>) -> u64 {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     if !allowed(&args) {
-        let _ = app.emit("brew-output", LineEvt { id, stream: "stderr", text: format!("blocked: brew {}", args.join(" ")) });
-        let _ = app.emit("brew-done", DoneEvt { id, code: -1, success: false });
+        let _ = app.emit("brew-output", LineEvt { id, text: format!("blocked: brew {}", args.join(" ")) });
+        let _ = app.emit("brew-done", DoneEvt { id, success: false });
         return id;
     }
     std::thread::spawn(move || {
@@ -62,8 +70,8 @@ pub fn brew_run(app: AppHandle, args: Vec<String>) -> u64 {
         {
             Ok(c) => c,
             Err(e) => {
-                let _ = app.emit("brew-output", LineEvt { id, stream: "stderr", text: format!("could not start brew: {e}") });
-                let _ = app.emit("brew-done", DoneEvt { id, code: -1, success: false });
+                let _ = app.emit("brew-output", LineEvt { id, text: format!("could not start brew: {e}") });
+                let _ = app.emit("brew-done", DoneEvt { id, success: false });
                 return;
             }
         };
@@ -72,15 +80,15 @@ pub fn brew_run(app: AppHandle, args: Vec<String>) -> u64 {
         let app_err = app.clone();
         let err_thread = std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let _ = app_err.emit("brew-output", LineEvt { id, stream: "stderr", text: line });
+                let _ = app_err.emit("brew-output", LineEvt { id, text: line });
             }
         });
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let _ = app.emit("brew-output", LineEvt { id, stream: "stdout", text: line });
+            let _ = app.emit("brew-output", LineEvt { id, text: line });
         }
         let _ = err_thread.join();
-        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-        let _ = app.emit("brew-done", DoneEvt { id, code, success: code == 0 });
+        let success = child.wait().map(|s| s.success()).unwrap_or(false);
+        let _ = app.emit("brew-done", DoneEvt { id, success });
     });
     id
 }
@@ -96,14 +104,7 @@ pub fn brew_exists() -> bool {
 /// their password and follows the prompts there; it also pulls in Xcode Command Line Tools).
 #[tauri::command]
 pub fn install_homebrew() -> Result<(), String> {
-    Command::new("osascript")
-        .arg("-e")
-        .arg(r#"tell application "Terminal" to activate"#)
-        .arg("-e")
-        .arg(r#"tell application "Terminal" to do script "/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"""#)
-        .status()
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    in_terminal(r#"/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""#)
 }
 
 /// Re-run a brew command in a Terminal window — for casks that need an admin password
@@ -115,14 +116,7 @@ pub fn brew_in_terminal(args: Vec<String>) -> Result<(), String> {
     if !allowed(&args) || !args.iter().all(safe) {
         return Err(format!("blocked: brew {}", args.join(" ")));
     }
-    Command::new("osascript")
-        .arg("-e")
-        .arg(r#"tell application "Terminal" to activate"#)
-        .arg("-e")
-        .arg(format!(r#"tell application "Terminal" to do script "{} {}""#, brew_bin(), args.join(" ")))
-        .status()
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    in_terminal(&format!("{} {}", brew_bin(), args.join(" ")))
 }
 
 /// Names of .app bundles in /Applications — the pool the Adopt view matches against casks.

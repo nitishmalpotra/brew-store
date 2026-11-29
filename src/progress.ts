@@ -26,8 +26,7 @@ export const fraction = (p: Progress) =>
 /** "Downloading 3 of 7", "Installing 2 of 7", "Removing 5 of 37" — or "" when brew gave no total. */
 export function stepLabel(p: Progress, verb: string): string {
   if (!p.total) return "";
-  if (p.phases === 1) return `${verb} ${Math.min(p.total, p.put + 1)} of ${p.total}`;
-  return p.put > 0 || p.got >= p.total
+  return p.phases === 1 || p.put > 0 || p.got >= p.total
     ? `${verb} ${Math.min(p.total, p.put + 1)} of ${p.total}`
     : `Downloading ${Math.min(p.total, p.got + 1)} of ${p.total}`;
 }

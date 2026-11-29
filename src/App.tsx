@@ -203,8 +203,7 @@ export default function App() {
     setSel(new Set());
     setSelecting(false);
   };
-  const open = useCallback((p: Pkg) => setSelected(p), []);
-  const c = { stateOf, jobOf, onAct: act, onOpen: open, onPop: () => setPop(true) };
+  const c = { stateOf, jobOf, onAct: act, onOpen: setSelected, onPop: () => setPop(true) };
 
   const commands = useMemo(
     () => [
@@ -381,7 +380,7 @@ export default function App() {
         />
       )}
       {askClear && store && <ClearAlert store={store} onCancel={() => setAskClear(false)} onConfirm={clearCache} />}
-      <CommandPalette open={palette} onClose={() => setPalette(false)} catalog={catalog} onPick={open} commands={commands} />
+      <CommandPalette open={palette} onClose={() => setPalette(false)} catalog={catalog} onPick={setSelected} commands={commands} />
     </div>
   );
 }
