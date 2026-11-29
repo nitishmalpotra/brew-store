@@ -1,6 +1,6 @@
 // Run: node src/progress.check.ts — lines below are real Homebrew 7.0.16 output.
 import assert from "node:assert/strict";
-import { blank, bytes, fraction, planned, removable, step, stepLabel } from "./progress.ts";
+import { blank, bytes, fraction, planned, removable, setupStep, step, stepLabel } from "./progress.ts";
 
 const dry = "==> Would install 1 formula:\nimagemagick 7.1.2-36 (11.2MB)\n==> Would install 6 dependencies for imagemagick:\nfreetype  2.15.0";
 assert.equal(planned(dry), 7);
@@ -26,3 +26,12 @@ assert.equal(bytes("(2,412 files, 81.4MB)"), 81.4e6);
 assert.equal(bytes("(64B)"), 64);
 assert.equal(fraction(blank()), 0, "no total → indeterminate");
 console.log("progress: ok");
+
+// first-launch setup steps, from real install.sh output (NONINTERACTIVE, no tty → no colours)
+let s = 0;
+for (const l of ["==> Checking for `sudo` access...", "==> This script will install:", "==> The Xcode Command Line Tools will be installed."]) s = setupStep(s, l);
+assert.equal(s, 2, "the install summary mentioning CLT is not the CLT step");
+s = setupStep(s, "==> Downloading and installing Homebrew...");
+assert.equal(s, 4, "CLT already present → straight to download");
+assert.equal(setupStep(s, "==> Checking for `sudo` access..."), 4, "steps never go backwards");
+console.log("setup: ok");

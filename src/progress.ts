@@ -36,3 +36,15 @@ export function bytes(s: string): number {
   const m = s.match(/([\d.]+)\s?(B|KB|MB|GB|TB)/);
   return m ? Number(m[1]) * 1000 ** ["B", "KB", "MB", "GB", "TB"].indexOf(m[2]) : 0;
 }
+
+/** First-launch Homebrew setup, keyed to the official installer's own "==> …" lines, in order. */
+export const SETUP: { title: string; sub: string; at?: RegExp }[] = [
+  { title: "Checking this Mac", sub: "Making sure this Mac can run Homebrew." },
+  { title: "Asking for your password", sub: "macOS asks for your Mac password in its own window. Homebrew needs it to create its folder. BrewStore never sees it.", at: /^==> Checking for `sudo` access/ },
+  { title: "Creating /opt/homebrew", sub: "Making the folder Homebrew lives in and handing it to your user account.", at: /^==> This script will install:/ },
+  { title: "Installing Command Line Tools", sub: "Apple’s developer tools that Homebrew builds on. This is the slow part and can take 5–15 minutes.", at: /^==> (Searching online for the Command Line Tools|Installing .*Command Line Tools)/ },
+  { title: "Downloading Homebrew", sub: "Fetching Homebrew and its package catalog.", at: /^==> Downloading and installing Homebrew/ },
+];
+
+/** The furthest setup step this output line announces (steps only move forward). */
+export const setupStep = (cur: number, line: string) => SETUP.reduce((s, x, i) => (i > s && x.at?.test(line) ? i : s), cur);

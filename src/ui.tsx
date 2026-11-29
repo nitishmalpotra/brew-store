@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { search, fmtCount, fmtBytes, type Pkg, type Trend, type BrewInfo, type Storage } from "./api";
+import { search, fmtCount, fmtBytes, installHomebrew, type Pkg, type Trend, type BrewInfo, type Storage } from "./api";
 import { categorize } from "./categories";
-import { fraction, stepLabel, type Progress } from "./progress";
+import { fraction, SETUP, setupStep, stepLabel, type Progress } from "./progress";
 import appIcon from "../src-tauri/icons/icon.png";
 
 export type PkgState = "installed" | "outdated" | "available";
@@ -32,7 +32,7 @@ const VERB: Record<Action, [string, string, string]> = {
   adopt: ["Adopting", "Adopted", "adopt"],
   cleanup: ["Clearing", "Cleared", "clear"],
 };
-export const needsPassword = (j: Job) => j.lines.some((l) => l.includes("password is required") || l.includes("a terminal is required"));
+const needsPassword = (j: Job) => j.lines.some((l) => /password is required|no password was provided|a terminal is required/.test(l));
 export function jobLabel(j: Job): string {
   const [ing, past, base] = VERB[j.action];
   if (j.status === "queued") return "Waiting";
@@ -195,13 +195,15 @@ export function Empty({ icon, title, sub }: { icon: Glyph; title: string; sub: s
   );
 }
 
-export function Sidebar({ view, go, query, setQuery, counts, onPalette }: {
+export function Sidebar({ view, go, query, setQuery, counts, onPalette, perms, onPerms }: {
   view: View;
   go: (v: View) => void;
   query: string;
   setQuery: (q: string) => void;
   counts: { installed: number; updates: number; adopt: number };
   onPalette: () => void;
+  perms: Perms;
+  onPerms: () => void;
 }) {
   const nav = (v: View, label: string, k: Glyph, n?: number, badge?: boolean) => (
     <button className="nav" onClick={() => go(v)} aria-current={view === v && !query ? "page" : undefined}>
@@ -234,6 +236,7 @@ export function Sidebar({ view, go, query, setQuery, counts, onPalette }: {
           <span>Quick Open</span>
           <em>⌘K</em>
         </button>
+        <PermPill perms={perms} onClick={onPerms} />
       </div>
     </aside>
   );
@@ -316,7 +319,7 @@ export function Log({ lines }: { lines: string[] }) {
   return <pre className="log" ref={ref}>{lines.join("\n") || "Starting…"}</pre>;
 }
 
-export function ActivityPopover({ jobs, onRemove, onDismiss, onTerminal }: { jobs: Job[]; onRemove: (id: number) => void; onDismiss: (id: number) => void; onTerminal: (j: Job) => void }) {
+export function ActivityPopover({ jobs, onRemove, onDismiss }: { jobs: Job[]; onRemove: (id: number) => void; onDismiss: (id: number) => void }) {
   return (
     <div className="pop glass-hi" role="dialog" aria-label="Activity" onClick={(e) => e.stopPropagation()}>
       <h3>Activity <span>{jobs.length ? `${jobs.length} job${jobs.length > 1 ? "s" : ""}` : ""}</span></h3>
@@ -332,7 +335,6 @@ export function ActivityPopover({ jobs, onRemove, onDismiss, onTerminal }: { job
                 <Sub job={j} text="" />
               </div>
               {j.status === "queued" && <button className="pb sm" onClick={() => onRemove(j.id)}>Remove</button>}
-              {j.status === "error" && needsPassword(j) && <button className="pb sm" onClick={() => onTerminal(j)}>Open in Terminal</button>}
               {j.status === "error" && <button className="pb sm" onClick={() => onDismiss(j.id)}>Dismiss</button>}
             </div>
             {j.status !== "queued" && (
@@ -584,25 +586,154 @@ export function CommandPalette({ open, onClose, catalog, onPick, commands }: { o
   );
 }
 
-export function Onboarding({ onInstall, onRecheck, onSkip, checking }: { onInstall: () => void; onRecheck: () => void; onSkip: () => void; checking: boolean }) {
-  const [opened, setOpened] = useState(false);
+/** First launch without Homebrew: runs the official installer right away and narrates each step. */
+export function Setup({ onReady, onSkip }: { onReady: () => void; onSkip: () => void }) {
+  const [attempt, setAttempt] = useState(0);
+  const [step, setStep] = useState(0);
+  const [seen, setSeen] = useState(new Set([0]));
+  const [lines, setLines] = useState<string[]>([]);
+  const [status, setStatus] = useState<"running" | "done" | "error">("running");
+  const started = useRef(-1); // StrictMode runs effects twice; never start two installers
+  useEffect(() => {
+    if (started.current === attempt) return;
+    started.current = attempt;
+    setStep(0); setSeen(new Set([0])); setLines([]); setStatus("running");
+    installHomebrew(
+      (l) => {
+        setLines((ls) => [...ls.slice(-400), l.text]);
+        setStep((s) => {
+          const n = setupStep(s, l.text);
+          if (n !== s) setSeen((x) => new Set(x).add(n));
+          return n;
+        });
+      },
+      (d) => {
+        setStatus(d.success ? "done" : "error");
+        if (d.success) setTimeout(onReady, 1400);
+      },
+    ).catch((e) => { setLines((ls) => [...ls, `Error: ${e}`]); setStatus("error"); });
+  }, [attempt, onReady]);
+  const noPassword = lines.some((l) => /no password was provided|password is required|Need sudo access/.test(l));
+  const reason = noPassword
+    ? "Homebrew needs your Mac password, and an administrator account, to install."
+    : `The installer stopped at “${SETUP[step].title}”. The output below says why.`;
   return (
     <div className="onb" data-tauri-drag-region>
-      <div>
+      <div className="setup">
         <img className="appico" src={appIcon} alt="" />
-        <h1>Homebrew is needed</h1>
-        <p>BrewStore installs and updates packages through Homebrew, which isn’t on this Mac yet. It’s free and takes a few minutes. You can browse the catalog without it.</p>
-        {opened && <p>Finish the installer in the Terminal window that opened, then check again.</p>}
-        <div className="btns">
-          <button className="pb" onClick={onSkip}>Just Browse</button>
-          {opened ? (
-            <button className="pb def" onClick={onRecheck} disabled={checking}>{checking ? "Checking…" : "Check Again"}</button>
-          ) : (
-            <button className="pb def" onClick={() => { onInstall(); setOpened(true); }}>Install Homebrew…</button>
-          )}
-        </div>
+        <h1>{status === "done" ? "Homebrew is ready" : status === "error" ? "Homebrew couldn’t be installed" : "Setting up Homebrew"}</h1>
+        <p>
+          {status === "error" ? reason
+            : status === "done" ? "Opening BrewStore…"
+            : "BrewStore installs and updates software through Homebrew, the free package manager for the Mac. It isn’t on this Mac yet, so BrewStore is installing it now with Homebrew’s official installer."}
+        </p>
+        <Group>
+          {SETUP.map((s, i) => {
+            const passed = status === "done" || i < step;
+            const cur = i === step && status !== "done";
+            return (
+              <div className="row" key={s.title}>
+                <span className={`st ${passed ? "okic" : cur && status === "error" ? "erric" : ""}`}>
+                  {passed ? <Icon k="checkc" sw={1.8} /> : cur && status === "error" ? <Icon k="warn" sw={1.8} /> : cur ? <span className="ring s ind" /> : <i />}
+                </span>
+                <div className="tx">
+                  <div className="nm" style={passed || cur ? undefined : { color: "var(--text2)", fontWeight: 500 }}>{s.title}</div>
+                  {cur && status === "running" && <div className="dsc wrap">{s.sub}</div>}
+                  {passed && !seen.has(i) && <div className="dsc">Already on this Mac</div>}
+                </div>
+              </div>
+            );
+          })}
+        </Group>
+        <details open={status === "error"}>
+          <summary>Show Output</summary>
+          <Log lines={lines} />
+        </details>
+        {status === "error" && (
+          <div className="btns">
+            <button className="pb" onClick={onSkip}>Just Browse</button>
+            <button className="pb def" onClick={() => setAttempt((a) => a + 1)}>Try Again</button>
+          </div>
+        )}
         <button className="lnk" onClick={() => openExternal("https://brew.sh")}>What’s Homebrew? <Icon k="ext" sw={1.8} /></button>
       </div>
     </div>
+  );
+}
+
+export type Perms = { brew: boolean; appMgmt: boolean | null };
+export const permIssues = (p: Perms) => Number(!p.brew) + Number(p.appMgmt === false);
+
+/** Bottom of the sidebar: what the app needs from this Mac, at a glance. */
+export function PermPill({ perms, onClick }: { perms: Perms; onClick: () => void }) {
+  const n = permIssues(perms);
+  return (
+    <button className="perm" onClick={onClick} aria-label={`Permissions: ${n ? `${n} to review` : "all set"}`}>
+      <span className={`okdot ${n ? "warn" : ""}`} />
+      <span>Permissions</span>
+      <em>{n ? `${n} to review` : "All set"}</em>
+    </button>
+  );
+}
+
+export function PermPopover({ perms, onInstallBrew, onOpenSettings, onRecheck }: { perms: Perms; onInstallBrew: () => void; onOpenSettings: () => void; onRecheck: () => void }) {
+  const rows: { glyph: Glyph; name: string; why: string; ok: boolean | null; state: string; action?: ReactNode }[] = [
+    {
+      glyph: "mug", name: "Homebrew", why: "Installs and updates everything you get here.",
+      ok: perms.brew, state: perms.brew ? "Installed" : "Not installed",
+      action: !perms.brew && <button className="pb sm" onClick={onInstallBrew}>Install…</button>,
+    },
+    {
+      glyph: "adopt", name: "App Management", why: "Lets BrewStore update and adopt apps in Applications. Turn it on in Privacy & Security.",
+      ok: perms.appMgmt, state: perms.appMgmt ? "Allowed" : perms.appMgmt === false ? "Not allowed" : "Not checked yet",
+      action: !perms.appMgmt && (
+        <>
+          <button className="pb sm" onClick={onRecheck}>Check Again</button>
+          <button className="pb sm" onClick={onOpenSettings}>Open Settings</button>
+        </>
+      ),
+    },
+    {
+      glyph: "lock", name: "Administrator password", why: "Some apps need it to install. macOS asks in its own dialog; it’s never stored.",
+      ok: null, state: "When needed",
+    },
+  ];
+  return (
+    <div className="pop perms glass-hi" role="dialog" aria-label="Permissions" onClick={(e) => e.stopPropagation()}>
+      <h3>Permissions <span>{permIssues(perms) ? `${permIssues(perms)} to review` : "All set"}</span></h3>
+      {rows.map((r) => (
+        <div className="job" key={r.name}>
+          <div className="t">
+            <Tile cat="Other" glyph={r.glyph} size="xs" />
+            <div className="tx">
+              <div className="nm">{r.name}</div>
+              <div className="dsc wrap">{r.why}</div>
+            </div>
+            <span className={`pstate ${r.ok ? "ok" : r.ok === false ? "warn" : ""}`}>{r.state}</span>
+          </div>
+          {r.action && <div className="pact">{r.action}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Shown once, on the first launch where App Management isn't on yet. */
+export function PermAlert({ onLater, onOpen }: { onLater: () => void; onOpen: () => void }) {
+  const ok = useRef<HTMLButtonElement>(null);
+  useEffect(() => ok.current?.focus(), []);
+  return (
+    <>
+      <div className="scrim" onClick={onLater} />
+      <div className="alert glass-hi" role="alertdialog" aria-labelledby="perm-t">
+        <img className="appico" src={appIcon} alt="" />
+        <b id="perm-t">Let BrewStore update your apps</b>
+        <p>macOS protects apps in Applications. To update or adopt them, turn on BrewStore in Privacy &amp; Security → App Management. You can change this any time from Permissions in the sidebar.</p>
+        <div className="btns">
+          <button className="pb" onClick={onLater}>Not Now</button>
+          <button className="pb def" ref={ok} onClick={onOpen}>Open Settings</button>
+        </div>
+      </div>
+    </>
   );
 }

@@ -10,7 +10,8 @@ pub fn run() {
             brew::brew_exists,
             brew::install_homebrew,
             brew::list_apps,
-            brew::brew_in_terminal
+            brew::app_management,
+            brew::open_app_management
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

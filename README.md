@@ -32,13 +32,15 @@ Homebrew is the package manager most Mac developers use — but it's terminal-on
 - **Installed** — command-line tools and apps in separate lists, with filtering and multi-select uninstall.
 - **Updates** — what's outdated, with **Update All** or one at a time; the Dock badge shows the count.
 - **Adopt** — apps already in `/Applications` that Homebrew has a cask for, so updates can happen here.
+- **First-launch setup** — no Homebrew yet? BrewStore installs it right away with Homebrew's official installer and shows each step as it happens: checking your Mac, your password, creating `/opt/homebrew`, the Command Line Tools and the download.
+- **Permissions** — a pill at the bottom of the sidebar shows what BrewStore needs from your Mac and what's granted: Homebrew, App Management and your admin password (asked only when needed).
 - **Native look** — macOS 27 design with Liquid Glass controls and system light/dark, plus **⌘K** Quick Open and **⌘F** search.
 
 ## Install
 
-**Requires:** macOS on Apple Silicon (M1 or newer) and [Homebrew](https://brew.sh) — if Homebrew is missing, the app offers to install it on first launch.
+**Requires:** macOS on Apple Silicon (M1 or newer) and [Homebrew](https://brew.sh). If Homebrew is missing, the app installs it on first launch.
 
-1. Download **`BrewStore_0.3.0_aarch64.dmg`** from the [latest release](https://github.com/nitishmalpotra/brew-store/releases/latest).
+1. Download **`BrewStore_0.4.0_aarch64.dmg`** from the [latest release](https://github.com/nitishmalpotra/brew-store/releases/latest).
 2. Open the DMG and drag **BrewStore** into **Applications**.
 3. The app isn't notarized yet, so macOS blocks the first launch. Clear the download quarantine once:
 
@@ -48,6 +50,7 @@ Homebrew is the package manager most Mac developers use — but it's terminal-on
 
    (Or open it, then go to **System Settings → Privacy & Security** and click **Open Anyway**.)
 4. Launch **BrewStore** from Launchpad or Spotlight.
+5. When asked, turn on BrewStore in **System Settings → Privacy & Security → App Management**. macOS requires this before any app can update other apps in Applications. You can check it later from **Permissions** at the bottom of the sidebar.
 
 ### Uninstall
 
@@ -84,11 +87,13 @@ npm run tauri build    # produce the .app and .dmg in src-tauri/target/release/b
 - **"BrewStore is damaged and can't be opened"** — that's the quarantine flag; run the `xattr -cr` command from step 3.
 - **`cargo: command not found`** — run `source "$HOME/.cargo/env"` or open a new terminal.
 - **`xcrun: error: invalid active developer path`** — run `xcode-select --install`.
+- **App updates fail with "Operation not permitted"** — App Management is off. Turn on BrewStore in System Settings → Privacy & Security → App Management. Because the app isn't notarized yet, macOS may ask again after each update.
 - **Window opens but no packages load** — check `brew --version` works in your terminal; the app drives your local Homebrew.
 
 ## Using it
 
-- **First launch:** if Homebrew isn't installed, BrewStore walks you through installing it (browsing the catalog still works without it).
+- **First launch:** if Homebrew isn't installed, BrewStore installs it on the spot and narrates each step. macOS asks for your password in its own dialog; the Command Line Tools step can take 5–15 minutes. If it fails, you can try again or just browse the catalog.
+- **Permissions:** click the pill at the bottom of the sidebar to see what's granted. App Management can't be requested by apps, so BrewStore tests it and opens the right Settings pane for you.
 - Launch the app — it opens on the **Overview** of your setup.
 - Search from the sidebar (**⌘F**) or **⌘K**, or browse **Discover**. Click a package for details and **Get** to install it; progress shows in the row and the toolbar.
 - **Installed** lists everything you have; switch between **All / Tools / Apps**, filter, **Select** several, and uninstall them together.
@@ -109,6 +114,7 @@ Built with [Tauri 2](https://tauri.app) (Rust) + [React 19](https://react.dev) +
 
 - The Rust backend only runs an **allowlisted** set of `brew` subcommands; arguments are passed to the process without a shell (no shell-injection vector).
 - A **Content-Security-Policy** restricts the webview to the app itself plus the Homebrew and GitHub endpoints it actually needs.
+- When Homebrew needs your admin password, macOS asks in its own dialog (`SUDO_ASKPASS`). The password goes straight from that dialog to `sudo`; BrewStore never sees or stores it.
 - External links are limited to `http(s)` and opened in your default browser. All package data is rendered as text (no HTML injection).
 
 ## Contributing

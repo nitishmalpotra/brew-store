@@ -135,11 +135,14 @@ export const installPlan = async (pkg: Pkg) => planned(await query(["install", .
 /** Is Homebrew installed on this machine? */
 export const brewExists = () => invoke<boolean>("brew_exists").catch(() => false);
 
-/** Open Terminal running the official Homebrew installer. */
-export const installHomebrew = () => invoke("install_homebrew").catch(() => {});
+/** Run the official Homebrew installer in the app, streaming its output like a brew job. */
+export const installHomebrew = (onLine: (l: LineEvt) => void, onDone: (d: DoneEvt) => void) => runStream([], onLine, onDone, "install_homebrew");
 
-/** Re-run a brew command in a Terminal window (casks that need an admin password). */
-export const brewInTerminal = (args: string[]) => invoke("brew_in_terminal", { args }).catch(() => {});
+/** App Management (macOS privacy): true allowed, false blocked, null when there's nothing to test. */
+export const appManagement = () => invoke<boolean | null>("app_management").catch(() => null);
+
+/** Open System Settings at Privacy & Security → App Management. */
+export const openAppManagement = () => invoke("open_app_management").catch(() => {});
 
 /** Names of .app bundles in /Applications (no ".app" suffix). */
 export const listApps = () => invoke<string[]>("list_apps").catch(() => [] as string[]);
@@ -164,8 +167,8 @@ export function adoptable(apps: string[], catalog: Pkg[], installedCasks: Set<st
 export type LineEvt = { id: number; text: string };
 export type DoneEvt = { id: number; success: boolean };
 
-/** Start a streaming brew command; calls onLine per output line, onDone at the end. */
-export async function runStream(args: string[], onLine: (l: LineEvt) => void, onDone: (d: DoneEvt) => void): Promise<void> {
+/** Start a streaming brew command (or the installer); calls onLine per output line, onDone at the end. */
+export async function runStream(args: string[], onLine: (l: LineEvt) => void, onDone: (d: DoneEvt) => void, cmd = "brew_run"): Promise<void> {
   // Subscribe before starting and buffer until the id is known: brew_run emits brew-done
   // *before* returning for blocked commands, and a lost done would stall the job queue.
   let id = -1;
@@ -177,6 +180,6 @@ export async function runStream(args: string[], onLine: (l: LineEvt) => void, on
   };
   const offLine = await listen<LineEvt>("brew-output", (e) => (id === -1 ? early.push(e.payload) : e.payload.id === id && onLine(e.payload)));
   const offDone = await listen<DoneEvt>("brew-done", (e) => (id === -1 ? early.push(e.payload) : e.payload.id === id && finish(e.payload)));
-  id = await invoke<number>("brew_run", { args });
+  id = await invoke<number>(cmd, { args });
   for (const e of early) if (e.id === id) "text" in e ? onLine(e) : finish(e);
 }

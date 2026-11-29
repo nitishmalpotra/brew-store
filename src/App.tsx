@@ -5,12 +5,16 @@ import type { Pkg } from "./api";
 import { categoryCounts } from "./categories";
 import { blank, fraction, step, type Progress } from "./progress";
 import {
-  Activity, ActivityPopover, ChartItem, ClearAlert, CommandPalette, Empty, Group, Icon, Inspector, Onboarding, Overview, Row, Sidebar,
+  Activity, ActivityPopover, ChartItem, ClearAlert, CommandPalette, Empty, Group, Icon, Inspector, Overview, PermAlert, PermPopover, Row, Setup, Sidebar,
   jobLabel, openExternal, pkgKey, REPO_URL, type Action, type Job, type PkgState, type Seg, type View,
 } from "./ui";
 
 const TITLES: Record<View, string> = { overview: "Overview", discover: "Discover", installed: "Installed", updates: "Updates", adopt: "Adopt" };
 const narrow = () => window.innerWidth <= 760;
+// per-viewer convenience: has the one-time App Management sheet been shown on this Mac?
+const PERM_SEEN = "perm-intro-v1";
+const seen = () => { try { return !!localStorage.getItem(PERM_SEEN); } catch { return false; } };
+const markSeen = () => { try { localStorage.setItem(PERM_SEEN, "1"); } catch { /* private mode: ask again next launch */ } };
 
 export default function App() {
   const [catalog, setCatalog] = useState<Pkg[]>([]);
@@ -26,7 +30,10 @@ export default function App() {
   const [store, setStore] = useState<api.Storage | null>(null);
   const [brewMissing, setBrewMissing] = useState(false);
   const [skipBrew, setSkipBrew] = useState(false);
-  const [recheck, setRecheck] = useState(false);
+  const [appMgmt, setAppMgmt] = useState<boolean | null>(null);
+  const [permsOpen, setPermsOpen] = useState(false);
+  const [askPerm, setAskPerm] = useState(false);
+  const awaitingGrant = useRef(false); // re-probe on focus only after we sent the user to Settings
   const [selected, setSelected] = useState<Pkg | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [palette, setPalette] = useState(false);
@@ -54,18 +61,41 @@ export default function App() {
       setSyncing(false);
       api.trending(cat).then(setTrend).catch(() => {});
     }).catch(() => setSyncing(false));
-    api.brewExists().then((ok) => setBrewMissing(!ok));
+    api.brewExists().then((ok) => {
+      setBrewMissing(!ok);
+      if (ok) checkAppMgmt(true);
+    });
     api.listApps().then(setApps);
     refreshLocal().then(refreshStore);
   }, [refreshLocal, refreshStore]);
 
-  const recheckBrew = useCallback(async () => {
-    setRecheck(true);
+  // App Management can't be requested or read, only probed (see app_management in brew.rs)
+  const checkAppMgmt = useCallback(async (firstLaunch = false) => {
+    const ok = await api.appManagement();
+    setAppMgmt(ok);
+    if (ok) awaitingGrant.current = false;
+    if (firstLaunch && ok === false && !seen()) setAskPerm(true);
+  }, []);
+  useEffect(() => {
+    const f = () => awaitingGrant.current && checkAppMgmt();
+    window.addEventListener("focus", f);
+    return () => window.removeEventListener("focus", f);
+  }, [checkAppMgmt]);
+  const openSettings = useCallback(() => {
+    awaitingGrant.current = true;
+    markSeen();
+    setAskPerm(false);
+    api.openAppManagement();
+  }, []);
+
+  const onBrewReady = useCallback(async () => {
     const ok = await api.brewExists();
     setBrewMissing(!ok);
-    if (ok) await refreshLocal();
-    setRecheck(false);
-  }, [refreshLocal]);
+    if (!ok) return;
+    await refreshLocal();
+    refreshStore();
+    checkAppMgmt(true);
+  }, [refreshLocal, refreshStore, checkAppMgmt]);
 
   const go = useCallback((v: View) => {
     setView(v);
@@ -210,6 +240,7 @@ export default function App() {
       ...(Object.keys(TITLES) as View[]).map((v) => ({ label: `Go to ${TITLES[v]}`, icon: "over" as const, run: () => go(v) })),
       { label: "Check for Updates", icon: "upd" as const, run: checkUpdates },
       { label: "Clear Homebrew Cache…", icon: "trash" as const, run: () => { go("overview"); setAskClear(true); } },
+      { label: "Review Permissions", icon: "lock" as const, run: () => setPermsOpen(true) },
       { label: "Open Source on GitHub", icon: "code" as const, run: () => openExternal(REPO_URL) },
     ],
     [go, checkUpdates],
@@ -227,6 +258,7 @@ export default function App() {
       } else if (e.key === "Escape") {
         setPalette(false);
         setPop(false);
+        setPermsOpen(false);
         setAskClear(false);
         setSelected(null);
         if (narrow()) setFlip(false);
@@ -236,7 +268,8 @@ export default function App() {
     return () => window.removeEventListener("keydown", h);
   }, [flip]);
 
-  if (brewMissing && !skipBrew) return <Onboarding onInstall={api.installHomebrew} onRecheck={recheckBrew} onSkip={() => setSkipBrew(true)} checking={recheck} />;
+  if (brewMissing && !skipBrew) return <Setup onReady={onBrewReady} onSkip={() => setSkipBrew(true)} />;
+  const perms = { brew: !brewMissing, appMgmt };
 
   // ---------- views ----------
   const searchView = query.trim() !== "" && view !== "installed";
@@ -338,10 +371,11 @@ export default function App() {
     <div className="shell" onClick={(e) => {
       const t = e.target as HTMLElement;
       if (pop && !t.closest(".pop, .av")) setPop(false);
+      if (permsOpen && !t.closest(".pop, .perm")) setPermsOpen(false);
       if (flip && narrow() && !t.closest(".sb, [data-flip]")) setFlip(false);
     }}>
       <div className={`app ${flip ? "flip" : ""}`}>
-        <Sidebar view={view} go={go} query={query} setQuery={(q) => { setQuery(q); setSelected(null); }} counts={counts} onPalette={() => setPalette(true)} />
+        <Sidebar view={view} go={go} query={query} setQuery={(q) => { setQuery(q); setSelected(null); }} counts={counts} onPalette={() => setPalette(true)} perms={perms} onPerms={() => setPermsOpen((v) => !v)} />
         <main className={`main ${scrolled ? "scrolled" : ""}`}>
           <div className="tb" data-tauri-drag-region>
             <div className="tl" data-tauri-drag-region>
@@ -376,9 +410,12 @@ export default function App() {
           jobs={jobs}
           onRemove={(id) => setJobs((js) => js.filter((j) => j.id !== id || j.status !== "queued"))}
           onDismiss={(id) => setJobs((js) => js.filter((j) => j.id !== id))}
-          onTerminal={(j) => api.brewInTerminal(j.args)}
         />
       )}
+      {permsOpen && (
+        <PermPopover perms={perms} onInstallBrew={() => { setPermsOpen(false); setSkipBrew(false); }} onOpenSettings={openSettings} onRecheck={() => checkAppMgmt()} />
+      )}
+      {askPerm && <PermAlert onLater={() => { markSeen(); setAskPerm(false); }} onOpen={openSettings} />}
       {askClear && store && <ClearAlert store={store} onCancel={() => setAskClear(false)} onConfirm={clearCache} />}
       <CommandPalette open={palette} onClose={() => setPalette(false)} catalog={catalog} onPick={setSelected} commands={commands} />
     </div>

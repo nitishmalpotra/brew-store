@@ -1,6 +1,9 @@
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter};
 
 const BREW_PATH: &str = "/opt/homebrew/bin/brew";
@@ -21,12 +24,46 @@ fn brew_bin() -> &'static str {
     if std::path::Path::new(BREW_PATH).exists() { BREW_PATH } else { "brew" }
 }
 
+/// SUDO_ASKPASS helper. Whenever brew or the Homebrew installer needs `sudo`, sudo runs this and
+/// macOS shows its own password dialog. The password goes from that dialog straight to sudo, so
+/// the app never sees or stores it. Written once per launch to the per-user temp dir, mode 0700.
+fn askpass() -> Option<&'static PathBuf> {
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        // the bundled app icon on the dialog when running from the .app, a generic one in dev
+        let icns = std::env::current_exe().ok()?.parent()?.parent()?.join("Resources/icon.icns");
+        let icon = match icns.to_str() {
+            Some(p) if icns.exists() && !p.contains(['\'', '"']) => format!("POSIX file \"{p}\""),
+            _ => "caution".into(),
+        };
+        let path = std::env::temp_dir().join("brewstore-askpass");
+        let _ = std::fs::remove_file(&path);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&path).ok()?;
+        write!(
+            f,
+            r#"#!/bin/sh
+exec /usr/bin/osascript -e 'activate' -e 'text returned of (display dialog "Homebrew needs your Mac password to finish." & return & return & "It goes straight to macOS. BrewStore never sees or stores it." with title "BrewStore" default answer "" with hidden answer with icon {icon} buttons {{"Cancel", "OK"}} default button "OK")'
+"#
+        )
+        .ok()?;
+        Some(path)
+    })
+    .as_ref()
+}
+
+fn with_askpass(mut c: Command) -> Command {
+    if let Some(p) = askpass() {
+        c.env("SUDO_ASKPASS", p);
+    }
+    c
+}
+
 fn brew() -> Command {
     let mut c = Command::new(brew_bin());
     c.env("HOMEBREW_NO_ENV_HINTS", "1")
         .env("HOMEBREW_NO_AUTO_UPDATE", "1")
         .env("HOMEBREW_NO_ANALYTICS", "1");
-    c
+    with_askpass(c)
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -41,36 +78,15 @@ struct DoneEvt {
     success: bool,
 }
 
-/// Bring Terminal forward and run `script` in a new window (for anything that needs a password).
-fn in_terminal(script: &str) -> Result<(), String> {
-    Command::new("osascript")
-        .args(["-e", r#"tell application "Terminal" to activate"#, "-e"])
-        .arg(format!(r#"tell application "Terminal" to do script "{script}""#))
-        .status()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
-/// Run a brew subcommand, streaming each output line to the webview as it arrives.
-/// Returns a job id the frontend filters events by. This is the live-install hero.
-#[tauri::command]
-pub fn brew_run(app: AppHandle, args: Vec<String>) -> u64 {
+/// Spawn `cmd` on a thread and emit each stdout/stderr line as it arrives, then a done event.
+/// Returns the job id the frontend filters events by.
+fn stream(app: AppHandle, mut cmd: Command) -> u64 {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    if !allowed(&args) {
-        let _ = app.emit("brew-output", LineEvt { id, text: format!("blocked: brew {}", args.join(" ")) });
-        let _ = app.emit("brew-done", DoneEvt { id, success: false });
-        return id;
-    }
     std::thread::spawn(move || {
-        let mut child = match brew()
-            .args(&args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
+        let mut child = match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
             Ok(c) => c,
             Err(e) => {
-                let _ = app.emit("brew-output", LineEvt { id, text: format!("could not start brew: {e}") });
+                let _ = app.emit("brew-output", LineEvt { id, text: format!("could not start: {e}") });
                 let _ = app.emit("brew-done", DoneEvt { id, success: false });
                 return;
             }
@@ -93,6 +109,20 @@ pub fn brew_run(app: AppHandle, args: Vec<String>) -> u64 {
     id
 }
 
+/// Run a brew subcommand, streaming its output. This is the live-install hero.
+#[tauri::command]
+pub fn brew_run(app: AppHandle, args: Vec<String>) -> u64 {
+    if !allowed(&args) {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let _ = app.emit("brew-output", LineEvt { id, text: format!("blocked: brew {}", args.join(" ")) });
+        let _ = app.emit("brew-done", DoneEvt { id, success: false });
+        return id;
+    }
+    let mut c = brew();
+    c.args(&args);
+    stream(app, c)
+}
+
 /// Whether Homebrew is installed (Apple-Silicon path, or anything named `brew` on PATH).
 #[tauri::command]
 pub fn brew_exists() -> bool {
@@ -100,23 +130,47 @@ pub fn brew_exists() -> bool {
         || Command::new("brew").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
 }
 
-/// Open Terminal and run the official Homebrew installer (interactive — the user enters
-/// their password and follows the prompts there; it also pulls in Xcode Command Line Tools).
+/// Run the official Homebrew installer inside the app, streamed like any brew job.
+/// NONINTERACTIVE skips its "Press RETURN" prompt, SUDO_ASKPASS gives it the native password
+/// dialog, and it installs the Xcode Command Line Tools itself (headless, via softwareupdate).
 #[tauri::command]
-pub fn install_homebrew() -> Result<(), String> {
-    in_terminal(r#"/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""#)
+pub fn install_homebrew(app: AppHandle) -> u64 {
+    let mut c = Command::new("/bin/bash");
+    c.args(["-c", r#"s="$(/usr/bin/curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || exit 1; /bin/bash -c "$s""#])
+        .env("NONINTERACTIVE", "1");
+    stream(app, with_askpass(c))
 }
 
-/// Re-run a brew command in a Terminal window — for casks that need an admin password
-/// (e.g. a root-owned .app brew can't replace without sudo). Same allowlist as brew_run,
-/// plus a strict charset check so nothing can escape the AppleScript string.
+/// App Management (macOS privacy) has no API to request or query it, so probe: create and delete
+/// a hidden file in up to three apps this user owns. EPERM means macOS blocked it; macOS then shows
+/// its own "prevented from modifying apps" notice and lists BrewStore under App Management.
+/// None when there's no user-owned app to test against.
+/// ponytail: heuristic; an app that was never opened may not be protected yet and read as allowed.
 #[tauri::command]
-pub fn brew_in_terminal(args: Vec<String>) -> Result<(), String> {
-    let safe = |a: &String| a.chars().all(|c| c.is_ascii_alphanumeric() || "@._+-".contains(c));
-    if !allowed(&args) || !args.iter().all(safe) {
-        return Err(format!("blocked: brew {}", args.join(" ")));
+pub fn app_management() -> Option<bool> {
+    let uid = std::fs::metadata(std::env::var("HOME").ok()?).ok()?.uid();
+    let own = std::env::current_exe().ok()?;
+    let apps = std::fs::read_dir("/Applications").ok()?.flatten().map(|e| e.path()).filter(|p| {
+        p.extension().is_some_and(|x| x == "app") && !own.starts_with(p) && p.metadata().is_ok_and(|m| m.uid() == uid)
+    });
+    let mut ok = false;
+    for app in apps.take(3) {
+        let probe = app.join(".brewstore-access-check");
+        match std::fs::File::create(&probe) {
+            Ok(_) => ok = std::fs::remove_file(&probe).is_ok() || ok,
+            Err(e) if e.raw_os_error() == Some(1) => return Some(false),
+            Err(_) => {}
+        }
     }
-    in_terminal(&format!("{} {}", brew_bin(), args.join(" ")))
+    ok.then_some(true)
+}
+
+/// Open System Settings at Privacy & Security → App Management.
+#[tauri::command]
+pub fn open_app_management() {
+    let _ = Command::new("/usr/bin/open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles")
+        .status();
 }
 
 /// Names of .app bundles in /Applications — the pool the Adopt view matches against casks.
