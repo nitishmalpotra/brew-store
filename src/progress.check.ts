@@ -1,6 +1,6 @@
 // Run: node src/progress.check.ts — lines below are real Homebrew 7.0.16 output.
 import assert from "node:assert/strict";
-import { blank, bytes, fraction, planned, removable, setupStep, step, stepLabel } from "./progress.ts";
+import { blank, bytes, cleanupSizes, fraction, planned, removable, setupStep, step, stepLabel } from "./progress.ts";
 
 const dry = "==> Would install 1 formula:\nimagemagick 7.1.2-36 (11.2MB)\n==> Would install 6 dependencies for imagemagick:\nfreetype  2.15.0";
 assert.equal(planned(dry), 7);
@@ -25,6 +25,15 @@ assert.equal(stepLabel(c, "Removing"), "Removing 2 of 2");
 assert.equal(bytes("(2,412 files, 81.4MB)"), 81.4e6);
 assert.equal(bytes("(64B)"), 64);
 assert.equal(fraction(blank()), 0, "no total → indeterminate");
+
+// storage: buckets from "Would remove:", headline = brew's own total (pruned caches have no per-line size)
+const sizes = cleanupSizes(`${clean}
+Would remove: /Users/x/Library/Caches/Homebrew/downloads/abc--node.bottle.tar.gz (20MB)
+Would prune 3,410 files from: /Users/x/Library/Caches/Homebrew/uv
+==> This operation would free approximately 200MB of disk space.`);
+assert.deepEqual(sizes, { downloads: 200e6 - 64 - 81.4e6, old: 81.4e6, logs: 64, files: 3 });
+assert.equal(sizes.downloads + sizes.old + sizes.logs, 200e6, "total matches what brew says it frees");
+assert.deepEqual(cleanupSizes(""), { downloads: 0, old: 0, logs: 0, files: 0 }, "nothing to clean");
 console.log("progress: ok");
 
 // first-launch setup steps, from real install.sh output (NONINTERACTIVE, no tty → no colours)

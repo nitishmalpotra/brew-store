@@ -2,15 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow, ProgressBarStatus } from "@tauri-apps/api/window";
 import * as api from "./api";
 import type { Pkg } from "./api";
-import { categoryCounts } from "./categories";
+import { categorize } from "./categories";
 import { blank, fraction, step, type Progress } from "./progress";
 import {
-  Activity, ActivityPopover, ChartItem, ClearAlert, CommandPalette, Empty, Group, Icon, Inspector, Overview, PermAlert, PermPopover, Row, Setup, Sidebar,
-  jobLabel, openExternal, pkgKey, REPO_URL, type Action, type Job, type PkgState, type Seg, type View,
+  Activity, ActivityPopover, Bar, CommandPalette, Empty, Head, HomebrewPage, Icon, PackagePage, PermAlert, PkgRow, Seg, Setup, Sidebar,
+  jobLabel, openExternal, permIssues, pkgKey, REPO_URL, usePresence, type Action, type Job, type PkgState, type View,
 } from "./ui";
 
-const TITLES: Record<View, string> = { overview: "Overview", discover: "Discover", installed: "Installed", updates: "Updates", adopt: "Adopt" };
+const TITLES: Record<View, string> = { discover: "Discover", apps: "Apps", tools: "Command-line tools", updates: "Updates", adopt: "Ready to adopt", homebrew: "Homebrew" };
 const narrow = () => window.innerWidth <= 760;
+const okey = (o: { name: string; cask: boolean }) => (o.cask ? "c:" : "f:") + o.name;
 // per-viewer convenience: has the one-time App Management sheet been shown on this Mac?
 const PERM_SEEN = "perm-intro-v1";
 const seen = () => { try { return !!localStorage.getItem(PERM_SEEN); } catch { return false; } };
@@ -20,7 +21,8 @@ export default function App() {
   const [catalog, setCatalog] = useState<Pkg[]>([]);
   const [syncing, setSyncing] = useState(true);
   const [trend, setTrend] = useState<{ formulae: api.Trend[]; casks: api.Trend[] } | null>(null);
-  const [view, setView] = useState<View>("overview");
+  const [view, setView] = useState<View>("discover");
+  const [dseg, setDseg] = useState<"cask" | "formula">("cask");
   const [query, setQuery] = useState("");
   const [inst, setInst] = useState<{ formulae: Set<string>; casks: Set<string> }>({ formulae: new Set(), casks: new Set() });
   const [outdated, setOutdated] = useState<api.Outdated[]>([]);
@@ -31,20 +33,18 @@ export default function App() {
   const [brewMissing, setBrewMissing] = useState(false);
   const [skipBrew, setSkipBrew] = useState(false);
   const [appMgmt, setAppMgmt] = useState<boolean | null>(null);
-  const [permsOpen, setPermsOpen] = useState(false);
   const [askPerm, setAskPerm] = useState(false);
   const awaitingGrant = useRef(false); // re-probe on focus only after we sent the user to Settings
   const [selected, setSelected] = useState<Pkg | null>(null);
+  const [dir, setDir] = useState<"in" | "fwd" | "back">("in"); // which way the next page enters
   const [jobs, setJobs] = useState<Job[]>([]);
   const [palette, setPalette] = useState(false);
   const [pop, setPop] = useState(false);
-  const [askClear, setAskClear] = useState(false);
   const [toast, setToast] = useState("");
-  const [seg, setSeg] = useState<Seg>("all");
+  const lastToast = useRef("");
   const [selecting, setSelecting] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [flip, setFlip] = useState(false); // wide: hide sidebar; narrow: show it as an overlay
-  const [scrolled, setScrolled] = useState(false);
 
   const refreshLocal = useCallback(async () => {
     const [i, o, b] = await Promise.all([api.installed(), api.outdated(), api.brewInfo()]);
@@ -54,6 +54,19 @@ export default function App() {
     setBrewLoading(false);
   }, []);
   const refreshStore = useCallback(() => api.storage().then(setStore), []);
+  const [scanning, setScanning] = useState(false);
+  const rescan = useCallback(() => {
+    setScanning(true);
+    refreshStore().finally(() => setScanning(false));
+  }, [refreshStore]);
+
+  // App Management can't be requested or read, only probed (see app_management in brew.rs)
+  const checkAppMgmt = useCallback(async (firstLaunch = false) => {
+    const ok = await api.appManagement();
+    setAppMgmt(ok);
+    if (ok) awaitingGrant.current = false;
+    if (firstLaunch && ok === false && !seen()) setAskPerm(true);
+  }, []);
 
   useEffect(() => {
     api.loadCatalog().then((cat) => {
@@ -67,15 +80,8 @@ export default function App() {
     });
     api.listApps().then(setApps);
     refreshLocal().then(refreshStore);
-  }, [refreshLocal, refreshStore]);
+  }, [refreshLocal, refreshStore, checkAppMgmt]);
 
-  // App Management can't be requested or read, only probed (see app_management in brew.rs)
-  const checkAppMgmt = useCallback(async (firstLaunch = false) => {
-    const ok = await api.appManagement();
-    setAppMgmt(ok);
-    if (ok) awaitingGrant.current = false;
-    if (firstLaunch && ok === false && !seen()) setAskPerm(true);
-  }, []);
   useEffect(() => {
     const f = () => awaitingGrant.current && checkAppMgmt();
     window.addEventListener("focus", f);
@@ -98,6 +104,7 @@ export default function App() {
   }, [refreshLocal, refreshStore, checkAppMgmt]);
 
   const go = useCallback((v: View) => {
+    setDir("in");
     setView(v);
     setQuery("");
     setSelected(null);
@@ -106,6 +113,8 @@ export default function App() {
     if (narrow()) setFlip(false);
     if (v === "adopt") api.listApps().then(setApps); // rescan on entry so the list stays fresh
   }, []);
+  const open = useCallback((p: Pkg) => { setDir("fwd"); setSelected(p); }, []);
+  const back = useCallback(() => { setDir("back"); setSelected(null); }, []);
 
   // ---------- job queue: brew holds a global lock, so jobs run one at a time ----------
   const nextId = useRef(1);
@@ -125,7 +134,7 @@ export default function App() {
     starting.current = true;
     patch(j.id, (x) => ({ ...x, status: "running" }));
     (async () => {
-      // the dry run gives the step total; if brew can't say, the ring stays indeterminate
+      // the dry run gives the step total; if brew can't say, the bar stays indeterminate
       if (j.pkg && (j.action === "install" || j.action === "adopt")) {
         const total = await api.installPlan(j.pkg);
         patch(j.id, (x) => ({ ...x, prog: { ...x.prog, total } }));
@@ -137,7 +146,7 @@ export default function App() {
         if (success) setTimeout(() => setJobs((js) => js.filter((x) => x.id !== j.id)), 2500);
         if (j.action === "cleanup" && success) {
           const freed = out.map((t) => t.match(/has freed approximately (\S+)/)?.[1]).find(Boolean);
-          setToast(freed ? `Freed ${freed}` : "Cache cleared");
+          setToast(freed ? `Removed ${freed}` : "Cleaned up");
         }
         await refreshLocal();
         refreshStore();
@@ -160,6 +169,7 @@ export default function App() {
   }, [jobs, refreshLocal, refreshStore]);
   useEffect(() => {
     if (!toast) return;
+    lastToast.current = toast;
     const t = setTimeout(() => setToast(""), 2500);
     return () => clearTimeout(t);
   }, [toast]);
@@ -178,21 +188,22 @@ export default function App() {
 
   // ---------- derived ----------
   const byKey = useMemo(() => new Map(catalog.map((p) => [pkgKey(p), p])), [catalog]);
-  const outdatedByName = useMemo(() => new Map(outdated.map((o) => [o.name, o])), [outdated]);
+  // keyed by formula/cask + name: a formula and a cask can share a name (docker, ollama, podman)
+  const outdatedByKey = useMemo(() => new Map(outdated.map((o) => [okey(o), o])), [outdated]);
   const stateOf = useCallback(
-    (p: Pkg): PkgState => (outdatedByName.has(p.name) ? "outdated" : (p.cask ? inst.casks : inst.formulae).has(p.name) ? "installed" : "available"),
-    [inst, outdatedByName],
+    (p: Pkg): PkgState => (outdatedByKey.has(pkgKey(p)) ? "outdated" : (p.cask ? inst.casks : inst.formulae).has(p.name) ? "installed" : "available"),
+    [inst, outdatedByKey],
   );
   const batch = jobs.find((j) => j.key === "batch" && (j.status === "running" || j.status === "queued"));
   const jobOf = useCallback(
     (p: Pkg): Job | undefined => {
       const own = jobs.find((j) => j.key === pkgKey(p));
-      if (own || !batch || !outdatedByName.has(p.name)) return own;
-      // rows during Update All: brew prints "==> Upgrading <name>" as it reaches each one
+      if (own || !batch || !outdatedByKey.has(pkgKey(p))) return own;
+      // rows during Update all: brew prints "==> Upgrading <name>" as it reaches each one
       const i = batch.seen.indexOf(p.name), last = batch.seen.length - 1;
       return { ...batch, key: pkgKey(p), pkg: p, prog: blank(), status: i < 0 ? "queued" : i === last && batch.status === "running" ? "running" : "success" };
     },
-    [jobs, batch, outdatedByName],
+    [jobs, batch, outdatedByKey],
   );
   const installedPkgs = useMemo(() => {
     const out: Pkg[] = [];
@@ -200,13 +211,13 @@ export default function App() {
     for (const n of inst.casks) out.push(byKey.get("c:" + n) ?? { name: n, desc: "", version: "", cask: true });
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }, [inst, byKey]);
-  const updatePkgs = useMemo(() => outdated.map((o) => byKey.get((o.cask ? "c:" : "f:") + o.name) ?? { name: o.name, desc: "", version: o.current, cask: o.cask }), [outdated, byKey]);
+  const updatePkgs = useMemo(() => outdated.map((o) => byKey.get(okey(o)) ?? { name: o.name, desc: "", version: o.current, cask: o.cask }), [outdated, byKey]);
   const adoptables = useMemo(() => api.adoptable(apps, catalog, inst.casks), [apps, catalog, inst.casks]);
   const adoptTokens = useMemo(() => new Set(adoptables.map((x) => x.pkg.name)), [adoptables]);
-  const cats = useMemo(() => categoryCounts(installedPkgs), [installedPkgs]);
   const installs = useMemo(() => new Map([...(trend?.casks ?? []), ...(trend?.formulae ?? [])].map((t) => [pkgKey(t.pkg), t.count])), [trend]);
   const results = useMemo(() => api.search(catalog, query), [catalog, query]);
-  const counts = { installed: inst.formulae.size + inst.casks.size, updates: outdated.length, adopt: adoptables.length };
+  const counts = { apps: inst.casks.size, tools: inst.formulae.size, updates: outdated.length, adopt: adoptables.length };
+  const perms = { brew: !brewMissing, appMgmt };
 
   // ---------- actions ----------
   const act = useCallback(
@@ -216,34 +227,34 @@ export default function App() {
       if ((action === "install" && p.cask && adoptTokens.has(p.name)) || action === "adopt")
         return enqueue("adopt", pkgKey(p), p.name, ["install", "--cask", "--force", p.name], p);
       // cask upgrades get --force: self-updated apps leave a stale Caskroom copy plain upgrade refuses to overwrite
-      const flags = p.cask ? (action === "upgrade" ? ["--cask", "--force"] : ["--cask"]) : [];
+      const flags = p.cask ? (action === "upgrade" ? ["--cask", "--force"] : ["--cask"]) : action === "uninstall" ? ["--formula"] : [];
       enqueue(action, pkgKey(p), p.name, [action, ...flags, p.name], p, blank(action === "upgrade" ? 1 : 0));
     },
     [adoptTokens, enqueue],
   );
   const checkUpdates = useCallback(() => enqueue("update", "brew", "", ["update"]), [enqueue]);
   const updateAll = () => enqueue("upgrade", "batch", "all packages", ["upgrade"]);
-  const clearCache = () => {
-    setAskClear(false);
-    enqueue("cleanup", "cache", "Homebrew cache", ["cleanup", "--prune=all"], undefined, blank(store?.files ?? 0, 1));
-  };
+  const cleanUp = useCallback(() => enqueue("cleanup", "cache", "Homebrew cache", ["cleanup", "--prune=all"], undefined, blank(store?.files ?? 0, 1)), [enqueue, store]);
   const uninstallSelected = () => {
-    const names = installedPkgs.filter((p) => sel.has(pkgKey(p))).map((p) => p.name);
-    if (names.length) enqueue("uninstall", "sel:" + names.join(","), `${names.length} package${names.length > 1 ? "s" : ""}`, ["uninstall", ...names]);
+    const cask = view === "apps";
+    const names = installedPkgs.filter((p) => p.cask === cask && sel.has(pkgKey(p))).map((p) => p.name);
+    const noun = cask ? (names.length > 1 ? "apps" : "app") : names.length > 1 ? "tools" : "tool";
+    // --cask / --formula: a selected name that is both a formula and a cask must remove the one shown
+    if (names.length) enqueue("uninstall", "sel:" + names.join(","), `${names.length} ${noun}`, ["uninstall", cask ? "--cask" : "--formula", ...names]);
     setSel(new Set());
     setSelecting(false);
   };
-  const c = { stateOf, jobOf, onAct: act, onOpen: setSelected, onPop: () => setPop(true) };
+  const c = { stateOf, jobOf, onAct: act, onOpen: open, onPop: () => setPop(true) };
 
   const commands = useMemo(
     () => [
-      ...(Object.keys(TITLES) as View[]).map((v) => ({ label: `Go to ${TITLES[v]}`, icon: "over" as const, run: () => go(v) })),
-      { label: "Check for Updates", icon: "upd" as const, run: checkUpdates },
-      { label: "Clear Homebrew Cache…", icon: "trash" as const, run: () => { go("overview"); setAskClear(true); } },
-      { label: "Review Permissions", icon: "lock" as const, run: () => setPermsOpen(true) },
-      { label: "Open Source on GitHub", icon: "code" as const, run: () => openExternal(REPO_URL) },
+      ...(Object.keys(TITLES) as View[]).map((v) => ({ label: `Go to ${TITLES[v]}`, run: () => go(v) })),
+      { label: "Check for updates", run: checkUpdates },
+      { label: "Clean up Homebrew cache", run: () => { go("homebrew"); cleanUp(); } },
+      { label: "Review permissions", run: () => go("homebrew") },
+      { label: "Source code on GitHub", run: () => openExternal(REPO_URL) },
     ],
-    [go, checkUpdates],
+    [go, checkUpdates, cleanUp],
   );
 
   // ---------- keyboard ----------
@@ -256,173 +267,163 @@ export default function App() {
         if (k === "f" && q && !narrow() && !flip) q.focus();
         else setPalette((v) => !v);
       } else if (e.key === "Escape") {
-        setPalette(false);
-        setPop(false);
-        setPermsOpen(false);
-        setAskClear(false);
-        setSelected(null);
+        if (palette) return setPalette(false);
+        if (pop) return setPop(false);
+        if (selected) return back();
         if (narrow()) setFlip(false);
       }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [flip]);
+  }, [flip, palette, pop, selected, back]);
+
+  const popShown = usePresence(pop);
+  const selOpen = selecting && sel.size > 0 && (view === "apps" || view === "tools") && !selected;
+  const selShown = usePresence(selOpen);
+  const toastShown = usePresence(!!toast, 160);
 
   if (brewMissing && !skipBrew) return <Setup onReady={onBrewReady} onSkip={() => setSkipBrew(true)} />;
-  const perms = { brew: !brewMissing, appMgmt };
 
   // ---------- views ----------
-  const searchView = query.trim() !== "" && view !== "installed";
+  const searchView = query.trim() !== "" && view !== "apps" && view !== "tools";
   let body: React.ReactNode;
-  if (searchView) {
+  if (selected) {
+    body = <PackagePage pkg={selected} state={stateOf(selected)} job={jobOf(selected)} installs={installs.get(pkgKey(selected))} outdated={outdatedByKey.get(pkgKey(selected))} onAct={act} />;
+  } else if (searchView) {
     body = (
       <>
         <h1 className="lt">Results for “{query}”</h1>
-        {results.length ? <Group>{results.map((p) => <Row key={pkgKey(p)} pkg={p} ctx="store" c={c} meta={p.cask ? "App" : "Tool"} />)}</Group>
-          : <Empty icon="search" title="No results" sub="Try a shorter name, or search by what it does, like “json” or “video”." />}
+        {results.length ? (
+          <div className="tbl">
+            <Head kind="t-search"><span>Name</span><span>Type</span><span /></Head>
+            {results.map((p) => <PkgRow key={pkgKey(p)} pkg={p} c={c} ctx="store" kind="t-search" cells={<span className="ds">{p.cask ? "App" : "Tool"}</span>} />)}
+          </div>
+        ) : <Empty title="No results" sub="Try a shorter name, or search by what it does, like “json” or “video”." />}
       </>
     );
-  } else if (view === "overview") {
-    body = <Overview brew={brew} brewLoading={brewLoading} counts={counts} store={store} cleaning={jobs.find((j) => j.key === "cache")} categories={cats} go={go} onCheck={checkUpdates} onClear={() => setAskClear(true)} />;
-  } else if (view === "discover") {
-    const chart = (title: string, sub: string, list: api.Trend[]) => (
-      <section>
-        <div className="sh"><h2>{title}</h2><span>{sub}</span></div>
-        <div className="chart">{list.map((t, i) => <ChartItem key={pkgKey(t.pkg)} t={t} rank={i + 1} c={c} />)}</div>
-      </section>
-    );
+  } else if (view === "homebrew") {
     body = (
-      <>
-        <h1 className="lt">Discover</h1>
-        {trend ? (
-          <>
-            {chart("Top apps", "Most installed casks, last 30 days", trend.casks)}
-            {chart("Top command-line tools", "Most installed formulae, last 30 days", trend.formulae)}
-          </>
-        ) : <div className="loading">Loading what people are installing…</div>}
-      </>
+      <HomebrewPage brew={brew} brewLoading={brewLoading} store={store} scanning={scanning} onScan={rescan} cleaning={jobs.find((j) => j.key === "cache")} perms={perms}
+        onCheck={checkUpdates} onClean={cleanUp} onOpenSettings={openSettings} onRecheck={() => checkAppMgmt()} onInstallBrew={() => setSkipBrew(false)} />
     );
-  } else if (view === "installed") {
-    const q = query.trim().toLowerCase();
-    const shown = installedPkgs.filter((p) => (!q || p.name.toLowerCase().includes(q) || p.desc.toLowerCase().includes(q)) && (seg === "all" || (seg === "cask" ? p.cask : !p.cask)));
-    const list = (title: string, items: Pkg[]) => items.length > 0 && (
-      <section>
-        <div className="ghdr">{title} <span>{items.length}</span></div>
-        <Group>
-          {items.map((p) => (
-            <Row key={pkgKey(p)} pkg={p} ctx="installed" c={c}
-              select={selecting ? { on: sel.has(pkgKey(p)), toggle: () => setSel((s) => { const n = new Set(s); n.has(pkgKey(p)) ? n.delete(pkgKey(p)) : n.add(pkgKey(p)); return n; }) } : undefined} />
-          ))}
-        </Group>
-      </section>
-    );
+  } else if (view === "discover") {
+    const list = trend ? (dseg === "cask" ? trend.casks : trend.formulae) : [];
     body = (
       <>
         <div className="hrow">
-          <h1 className="lt">Installed</h1>
-          <div className="seg glass mseg">{segButtons(seg, setSeg)}</div>
-          {installedPkgs.length > 0 && <button className="pb" onClick={() => { setSelecting((v) => !v); setSel(new Set()); }}>{selecting ? "Done" : "Select"}</button>}
+          <h1 className="lt">Discover</h1>
+          <Seg label="Package type" value={dseg} onChange={setDseg} options={[["cask", "Apps"], ["formula", "Command-line tools"]]} />
         </div>
-        {installedPkgs.length === 0 ? <Empty icon="box" title="Nothing installed yet" sub="Packages you install show up here." />
-          : shown.length === 0 ? <Empty icon="search" title="No matches" sub={q ? `Nothing installed matches “${query}”.` : "Nothing in this list."} />
-          : <>{list("Command-line tools", shown.filter((p) => !p.cask))}{list("Apps", shown.filter((p) => p.cask))}</>}
+        <p className="lede">Ranked by installs in the last 30 days.</p>
+        {trend ? (
+          <div className="tbl" key={dseg}>
+            <Head kind="t-disc"><span className="rk">#</span><span>Name</span><span>Category</span><span className="r">Installs</span><span /></Head>
+            {list.map((t, i) => (
+              <PkgRow key={pkgKey(t.pkg)} pkg={t.pkg} c={c} ctx="store" kind="t-disc" rank={i + 1}
+                cells={<><span className="ds">{categorize(t.pkg)}</span><span className="num r">{t.count.toLocaleString("en")}</span></>} />
+            ))}
+          </div>
+        ) : <Empty title="Loading" sub="Getting the most installed packages from Homebrew." />}
+      </>
+    );
+  } else if (view === "apps" || view === "tools") {
+    const cask = view === "apps";
+    const q = query.trim().toLowerCase();
+    const all = installedPkgs.filter((p) => p.cask === cask);
+    const shown = all.filter((p) => !q || p.name.toLowerCase().includes(q) || p.desc.toLowerCase().includes(q));
+    const kind = selecting ? "t-lib selm" : "t-lib";
+    body = (
+      <>
+        <div className="hrow">
+          <h1 className="lt">{TITLES[view]}</h1>
+          {all.length > 0 && <button className="b" onClick={() => { setSelecting((v) => !v); setSel(new Set()); }}>{selecting ? "Done" : "Select"}</button>}
+        </div>
+        {all.length === 0 ? <Empty title={cask ? "No apps yet" : "No tools yet"} sub={`${cask ? "Apps" : "Command-line tools"} you install with BrewStore or Homebrew show up here.`} />
+          : shown.length === 0 ? <Empty title="No matches" sub={`Nothing here matches “${query}”.`} />
+          : (
+            <div className="tbl">
+              <Head kind={kind}>{selecting && <span />}<span>Name</span><span /></Head>
+              {shown.map((p) => (
+                <PkgRow key={pkgKey(p)} pkg={p} c={c} ctx="library" kind={kind}
+                  select={selecting ? { on: sel.has(pkgKey(p)), toggle: () => setSel((s) => { const n = new Set(s); n.has(pkgKey(p)) ? n.delete(pkgKey(p)) : n.add(pkgKey(p)); return n; }) } : undefined} />
+              ))}
+            </div>
+          )}
       </>
     );
   } else if (view === "updates") {
+    const bf = batch ? fraction(batch.prog) : 0;
     body = (
       <>
-        <div>
+        <div className="hrow">
           <h1 className="lt">Updates</h1>
-          <p className="lede">{updatePkgs.length ? `${updatePkgs.length} available` : "Everything is on its latest version."}</p>
+          {updatePkgs.length > 0 && !batch && <button className="b p" onClick={updateAll}>Update all</button>}
         </div>
         {batch && (
-          <div className="group" style={{ padding: "12px 14px", display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-              <b style={{ fontWeight: 600 }}>{batch.seen.length ? `Updating ${batch.seen[batch.seen.length - 1]}` : batch.status === "queued" ? "Waiting" : "Preparing"}</b>
-              <span className="ver">{jobLabel(batch).replace(/^Updating /, "")}</span>
-            </div>
-            <div className={`lbar ${fraction(batch.prog) ? "" : "ind"}`}><i style={fraction(batch.prog) ? { width: `${fraction(batch.prog) * 100}%` } : undefined} /></div>
+          <div className="prog wide">
+            <Bar frac={bf} running={batch.status === "running"} label="Updating all packages" />
+            <span className="ds">{batch.seen.length ? `Updating ${batch.seen[batch.seen.length - 1]}, ${jobLabel(batch).replace(/^Updating /, "")}` : batch.status === "queued" ? "Waiting" : "Preparing"}</span>
           </div>
         )}
         {updatePkgs.length ? (
-          <Group>
+          <div className="tbl">
+            <Head kind="t-upd"><span>Name</span><span>Installed</span><span>New</span><span /></Head>
             {updatePkgs.map((p) => {
-              const o = outdatedByName.get(p.name);
-              return <Row key={pkgKey(p)} pkg={p} ctx="updates" c={c} text={<span className="ver">{o?.installed} → <b>{o?.current}</b></span>} />;
+              const o = outdatedByKey.get(pkgKey(p));
+              return <PkgRow key={pkgKey(p)} pkg={p} c={c} ctx="updates" kind="t-upd" cells={<><span className="num">{o?.installed}</span><span className="num">{o?.current}</span></>} />;
             })}
-          </Group>
-        ) : <Empty icon="checkc" title="All up to date" sub="BrewStore checks again each time it opens." />}
+          </div>
+        ) : <Empty title="Everything is up to date" sub="BrewStore checks again each time it opens." />}
       </>
     );
   } else {
     body = (
       <>
-        <div>
-          <h1 className="lt">Adopt</h1>
-          <p className="lede">These apps are on this Mac but weren’t installed with Homebrew. Adopting reinstalls them through brew so you can update them here.</p>
-        </div>
-        {adoptables.length ? <Group>{adoptables.map(({ app, pkg }) => <Row key={pkg.name} pkg={pkg} ctx="adopt" c={c} text={`${app}.app in Applications`} />)}</Group>
-          : <Empty icon="checkc" title="Nothing to adopt" sub="Every app with a Homebrew cask is already managed by brew." />}
+        <h1 className="lt">Ready to adopt</h1>
+        <p className="lede">These apps are on this Mac but weren’t installed with Homebrew. Adopting reinstalls them through Homebrew so you can update them here.</p>
+        {adoptables.length ? (
+          <div className="tbl">
+            <Head kind="t-adopt"><span>Name</span><span /></Head>
+            {adoptables.map(({ app, pkg }) => <PkgRow key={pkg.name} pkg={pkg} c={c} ctx="adopt" kind="t-adopt" sub={`${app}.app is in Applications`} />)}
+          </div>
+        ) : <Empty title="Nothing to adopt" sub="Every app with a Homebrew cask is already managed by Homebrew." />}
       </>
     );
   }
+  const pageKey = selected ? "pkg:" + pkgKey(selected) : searchView ? "search" : view;
 
   return (
     <div className="shell" onClick={(e) => {
       const t = e.target as HTMLElement;
-      if (pop && !t.closest(".pop, .av")) setPop(false);
-      if (permsOpen && !t.closest(".pop, .perm")) setPermsOpen(false);
+      if (pop && !t.closest(".pop, .actv")) setPop(false);
       if (flip && narrow() && !t.closest(".sb, [data-flip]")) setFlip(false);
     }}>
       <div className={`app ${flip ? "flip" : ""}`}>
-        <Sidebar view={view} go={go} query={query} setQuery={(q) => { setQuery(q); setSelected(null); }} counts={counts} onPalette={() => setPalette(true)} perms={perms} onPerms={() => setPermsOpen((v) => !v)} />
-        <main className={`main ${scrolled ? "scrolled" : ""}`}>
+        <Sidebar view={view} go={go} query={query} setQuery={(q) => { setQuery(q); setSelected(null); }} counts={counts}
+          brew={brew} brewLoading={brewLoading} brewMissing={brewMissing} issues={permIssues(perms)} onPalette={() => setPalette(true)} />
+        <main className="main">
           <div className="tb" data-tauri-drag-region>
-            <div className="tl" data-tauri-drag-region>
-              <button className="tbtn glass" data-flip onClick={() => setFlip((v) => !v)} aria-label="Show or hide sidebar"><Icon k="side" /></button>
-              <span className="tbtitle" data-tauri-drag-region>{searchView ? "Search" : TITLES[view]}</span>
-            </div>
-            <Activity jobs={jobs} syncing={syncing} brew={brew} brewLoading={brewLoading} onClick={() => setPop((v) => !v)} />
-            <div className="tr" data-tauri-drag-region>
-              {view === "installed" && !searchView && <div className="seg glass">{segButtons(seg, setSeg)}</div>}
-              {view === "updates" && updatePkgs.length > 0 && !batch && <button className="tbtn glass prim" onClick={updateAll}>Update All</button>}
-              <button className="tbtn glass tsearch" onClick={() => setPalette(true)} aria-label="Search"><Icon k="search" /></button>
-            </div>
+            <button className="ib" data-flip onClick={() => setFlip((v) => !v)} aria-label="Show or hide sidebar"><Icon k="side" /></button>
+            {selected && <button className="back" onClick={back}><Icon k="back" sw={2} />{searchView ? "Search" : TITLES[view]}</button>}
+            <span className="sp" data-tauri-drag-region />
+            <Activity jobs={jobs} syncing={syncing} open={pop} onClick={() => setPop((v) => !v)} />
           </div>
-          <div className="scroll" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 30)}>
-            <div className="inner">{body}</div>
+          <div className="scroll">
+            <div className="inner page-in" data-dir={dir} key={pageKey}>{body}</div>
           </div>
-          {toast ? <div className="toast glass-hi">{toast}</div>
-            : selecting && sel.size > 0 && view === "installed" && (
-              <div className="selbar glass-hi">
-                {sel.size} selected
-                <button className="pb" onClick={() => setSel(new Set())}>Cancel</button>
-                <button className="pb danger" onClick={uninstallSelected}>Uninstall {sel.size} Item{sel.size > 1 ? "s" : ""}</button>
+          {toastShown ? <div className="toast" data-open={!!toast} role="status">{toast || lastToast.current}</div>
+            : selShown && (
+              <div className="selbar" data-open={selOpen} role="toolbar" aria-label="Selection">
+                <span>{sel.size} selected</span>
+                <button className="b" onClick={() => { setSel(new Set()); setSelecting(false); }}>Cancel</button>
+                <button className="b danger" onClick={uninstallSelected}>Uninstall {sel.size} {view === "apps" ? (sel.size > 1 ? "apps" : "app") : sel.size > 1 ? "tools" : "tool"}</button>
               </div>
             )}
         </main>
-        {selected && (
-          <Inspector pkg={selected} state={stateOf(selected)} job={jobOf(selected)} installs={installs.get(pkgKey(selected))} outdated={outdatedByName.get(selected.name)} onAct={act} onClose={() => setSelected(null)} />
-        )}
       </div>
-      {pop && (
-        <ActivityPopover
-          jobs={jobs}
-          onRemove={(id) => setJobs((js) => js.filter((j) => j.id !== id || j.status !== "queued"))}
-          onDismiss={(id) => setJobs((js) => js.filter((j) => j.id !== id))}
-        />
-      )}
-      {permsOpen && (
-        <PermPopover perms={perms} onInstallBrew={() => { setPermsOpen(false); setSkipBrew(false); }} onOpenSettings={openSettings} onRecheck={() => checkAppMgmt()} />
-      )}
-      {askPerm && <PermAlert onLater={() => { markSeen(); setAskPerm(false); }} onOpen={openSettings} />}
-      {askClear && store && <ClearAlert store={store} onCancel={() => setAskClear(false)} onConfirm={clearCache} />}
-      <CommandPalette open={palette} onClose={() => setPalette(false)} catalog={catalog} onPick={setSelected} commands={commands} />
+      {popShown && <ActivityPopover open={pop} jobs={jobs} onRemove={(id) => setJobs((js) => js.filter((j) => j.id !== id || j.status !== "queued"))} onDismiss={(id) => setJobs((js) => js.filter((j) => j.id !== id))} />}
+      <PermAlert open={askPerm} onLater={() => { markSeen(); setAskPerm(false); }} onOpen={openSettings} />
+      <CommandPalette open={palette} onClose={() => setPalette(false)} catalog={catalog} onPick={open} commands={commands} />
     </div>
   );
 }
-
-const segButtons = (seg: Seg, set: (s: Seg) => void) =>
-  ([["all", "All"], ["formula", "Tools"], ["cask", "Apps"]] as [Seg, string][]).map(([k, l]) => (
-    <button key={k} aria-pressed={seg === k} onClick={() => set(k)}>{l}</button>
-  ));

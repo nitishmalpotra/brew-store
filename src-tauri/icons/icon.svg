@@ -1,44 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- BrewStore mark: a glass, half full. Flat, two colours, on the macOS icon grid
+       (824pt rounded square inset 100pt). Same geometry as Logo in src/ui.tsx, scaled ×8.24. -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFC94D"/>
-      <stop offset="1" stop-color="#F07A1A"/>
-    </linearGradient>
-    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff" stop-opacity=".35"/>
-      <stop offset=".5" stop-color="#fff" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#FFF1DE"/>
-    </linearGradient>
-    <filter id="drop" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#8A3A00" flood-opacity=".35"/>
-    </filter>
+    <clipPath id="glass">
+      <path d="M347.2 297.8H676.8L635.6 759.2Q632.3 792.2 599.3 792.2H424.7Q391.7 792.2 388.4 759.2Z"/>
+    </clipPath>
   </defs>
-
-  <!-- macOS icon grid: 824pt squircle inset 100pt -->
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#shine)"/>
-
-  <g filter="url(#drop)">
-    <!-- handle -->
-    <path d="M640 480h36a74 74 0 0 1 74 74v76a74 74 0 0 1-74 74h-36" fill="none" stroke="url(#glass)" stroke-width="56" stroke-linecap="round"/>
-    <!-- mug -->
-    <rect x="296" y="392" width="356" height="420" rx="64" fill="url(#glass)"/>
-    <!-- foam -->
-    <g fill="#FFFFFF">
-      <circle cx="350" cy="392" r="72"/>
-      <circle cx="450" cy="362" r="92"/>
-      <circle cx="556" cy="376" r="82"/>
-      <circle cx="616" cy="410" r="56"/>
-      <rect x="296" y="392" width="356" height="70"/>
-    </g>
-  </g>
-
-  <!-- install arrow -->
-  <g fill="#F07A1A" transform="translate(0 20)">
-    <rect x="446" y="500" width="56" height="150" rx="28"/>
-    <path d="M374 610a26 26 0 0 1 37-37l63 63 63-63a26 26 0 0 1 37 37l-81 81a26 26 0 0 1-37 0z"/>
-  </g>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#2A2118"/>
+  <rect x="100" y="479" width="824" height="445" fill="#E8A13A" clip-path="url(#glass)"/>
+  <path d="M347.2 297.8H676.8L635.6 759.2Q632.3 792.2 599.3 792.2H424.7Q391.7 792.2 388.4 759.2Z" fill="none" stroke="#E8A13A" stroke-width="41" stroke-linejoin="round"/>
 </svg>

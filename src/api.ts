@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { bytes, planned, removable } from "./progress";
+import { cleanupSizes, planned } from "./progress";
 
 export type Pkg = {
   name: string;
@@ -88,9 +88,9 @@ export type Trend = { pkg: Pkg; count: number };
 const toInt = (s: unknown) => (typeof s === "string" ? Number(s.replace(/,/g, "")) || 0 : 0);
 
 /** Most-installed formulae & casks over the last 30 days, joined to the catalog. */
-export async function trending(catalog: Pkg[], n = 8): Promise<{ formulae: Trend[]; casks: Trend[] }> {
+export async function trending(catalog: Pkg[], n = 10): Promise<{ formulae: Trend[]; casks: Trend[] }> {
   const byName = new Map(catalog.map((p) => [(p.cask ? "c:" : "f:") + p.name, p]));
-  const raw = await cached("brew-trending-v2", async () => {
+  const raw = await cached("brew-trending-v3", async () => {
     const [f, c] = await Promise.all([json("https://formulae.brew.sh/api/analytics/install/30d.json"), json("https://formulae.brew.sh/api/analytics/cask-install/30d.json")]);
     return { f: (f.items ?? []).slice(0, n) as any[], c: (c.items ?? []).slice(0, n) as any[] };
   });
@@ -116,18 +116,7 @@ export async function brewInfo(): Promise<BrewInfo> {
 export type Storage = { downloads: number; old: number; logs: number; files: number };
 
 /** What `brew cleanup --prune=all` would free, from its dry run (no files touched). */
-export async function storage(): Promise<Storage> {
-  const out = await query(["cleanup", "--prune=all", "-n"]);
-  const s: Storage = { downloads: 0, old: 0, logs: 0, files: removable(out) };
-  for (const l of out.split("\n")) {
-    if (!l.startsWith("Would remove: ")) continue;
-    const b = bytes(l.slice(l.lastIndexOf("(")));
-    if (l.includes("/Library/Logs/Homebrew")) s.logs += b;
-    else if (l.includes("/Library/Caches/Homebrew")) s.downloads += b;
-    else s.old += b;
-  }
-  return s;
-}
+export const storage = async (): Promise<Storage> => cleanupSizes(await query(["cleanup", "--prune=all", "-n"]));
 
 /** How many packages an install would add (read-only dry run). 0 when brew can't say. */
 export const installPlan = async (pkg: Pkg) => planned(await query(["install", ...(pkg.cask ? ["--cask"] : []), "--dry-run", pkg.name]));
@@ -180,6 +169,12 @@ export async function runStream(args: string[], onLine: (l: LineEvt) => void, on
   };
   const offLine = await listen<LineEvt>("brew-output", (e) => (id === -1 ? early.push(e.payload) : e.payload.id === id && onLine(e.payload)));
   const offDone = await listen<DoneEvt>("brew-done", (e) => (id === -1 ? early.push(e.payload) : e.payload.id === id && finish(e.payload)));
-  id = await invoke<number>(cmd, { args });
+  try {
+    id = await invoke<number>(cmd, { args });
+  } catch (e) {
+    offLine();
+    offDone();
+    throw e;
+  }
   for (const e of early) if (e.id === id) "text" in e ? onLine(e) : finish(e);
 }

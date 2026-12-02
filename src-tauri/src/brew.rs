@@ -66,6 +66,17 @@ fn brew() -> Command {
     with_askpass(c)
 }
 
+/// `brew <args>`. Cleanup only clears files: brew 7 also autoremoves unneeded dependency
+/// formulae during `cleanup` by default, which would uninstall packages from a "clear cache" button.
+fn brew_with(args: &[String]) -> Command {
+    let mut c = brew();
+    if args.first().is_some_and(|a| a == "cleanup") {
+        c.env("HOMEBREW_NO_AUTOREMOVE", "1");
+    }
+    c.args(args);
+    c
+}
+
 #[derive(Clone, serde::Serialize)]
 struct LineEvt {
     id: u64,
@@ -118,9 +129,7 @@ pub fn brew_run(app: AppHandle, args: Vec<String>) -> u64 {
         let _ = app.emit("brew-done", DoneEvt { id, success: false });
         return id;
     }
-    let mut c = brew();
-    c.args(&args);
-    stream(app, c)
+    stream(app, brew_with(&args))
 }
 
 /// Whether Homebrew is installed (Apple-Silicon path, or anything named `brew` on PATH).
@@ -187,12 +196,17 @@ pub fn list_apps() -> Vec<String> {
 }
 
 /// Run a brew subcommand and return stdout (for list / outdated / info-style reads).
+/// Async + spawn_blocking: a plain sync command runs on the main thread and freezes the window
+/// for as long as brew takes (`outdated` and `cleanup -n` can take seconds).
 #[tauri::command]
-pub fn brew_query(args: Vec<String>) -> Result<String, String> {
+pub async fn brew_query(args: Vec<String>) -> Result<String, String> {
     if !allowed(&args) {
         return Err(format!("blocked: brew {}", args.join(" ")));
     }
-    let out = brew().args(&args).output().map_err(|e| e.to_string())?;
+    let out = tauri::async_runtime::spawn_blocking(move || brew_with(&args).output())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     // `brew outdated` etc. can exit non-zero yet still print useful stdout.
     if out.status.success() || !stdout.trim().is_empty() {

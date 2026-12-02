@@ -37,6 +37,23 @@ export function bytes(s: string): number {
   return m ? Number(m[1]) * 1000 ** ["B", "KB", "MB", "GB", "TB"].indexOf(m[2]) : 0;
 }
 
+/** `brew cleanup --prune=all -n` → bytes per bucket. The buckets come from the "Would remove:" lines;
+ *  brew's own "would free approximately X" total also counts caches it prunes by file count
+ *  ("Would prune N files from: <cache dir>", no size), so that gap goes to downloads. */
+export function cleanupSizes(dryRun: string) {
+  const s = { downloads: 0, old: 0, logs: 0, files: removable(dryRun) };
+  for (const l of dryRun.split("\n")) {
+    if (!l.startsWith("Would remove: ")) continue;
+    const b = bytes(l.slice(l.lastIndexOf("(")));
+    if (l.includes("/Library/Logs/Homebrew")) s.logs += b;
+    else if (l.includes("/Library/Caches/Homebrew")) s.downloads += b;
+    else s.old += b;
+  }
+  const total = dryRun.match(/would free approximately (\S+) of disk space/);
+  if (total) s.downloads += Math.max(0, bytes(total[1]) - s.downloads - s.old - s.logs);
+  return s;
+}
+
 /** First-launch Homebrew setup, keyed to the official installer's own "==> …" lines, in order. */
 export const SETUP: { title: string; sub: string; at?: RegExp }[] = [
   { title: "Checking this Mac", sub: "Making sure this Mac can run Homebrew." },
