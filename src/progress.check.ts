@@ -1,6 +1,6 @@
 // Run: node src/progress.check.ts — lines below are real Homebrew 7.0.16 output.
 import assert from "node:assert/strict";
-import { blank, bytes, cleanupSizes, displayVersion, fraction, planned, removable, setupStep, step, stepLabel } from "./progress.ts";
+import { blank, bytes, cleanupSizes, displayVersion, fraction, noteOf, planned, removable, setupStep, step, stepLabel } from "./progress.ts";
 
 const dry = "==> Would install 1 formula:\nimagemagick 7.1.2-36 (11.2MB)\n==> Would install 6 dependencies for imagemagick:\nfreetype  2.15.0";
 assert.equal(planned(dry), 7);
@@ -15,6 +15,22 @@ assert.equal(fraction(p), 2 / 14);
 
 let u = step(blank(), "==> Upgrading 4 outdated packages:");
 assert.equal(u.total, 4);
+// brew upgrade with formulae and casks: two summaries, plus dependents, add up
+u = step(step(u, "==> Upgrading 6 outdated packages:"), "==> Upgrading 2 dependents of upgraded formulae:");
+assert.equal(u.total, 12);
+assert.equal(step(blank(1), "==> Upgrading 1 outdated package:").total, 1, "a single upgrade's preset total is replaced, not doubled");
+
+// live note: what brew is doing, so a 300 MB download doesn't read as a stall
+assert.equal(noteOf("==> Downloading https://dl.wisprflow.com/wispr-flow/darwin/arm64/dmgs/Flow-v1.6.1689.dmg"), "Downloading Flow-v1.6.1689.dmg");
+assert.equal(noteOf("==> Fetching downloads for: node, python@3.14 and gh"), "Downloading node, python@3.14 and gh");
+assert.equal(noteOf("✔︎ Bottle node (24.1.0)"), "Downloaded node");
+assert.equal(noteOf("✔︎ Cask notion (7.46.0)"), "Downloaded notion");
+assert.equal(noteOf("✔︎ JSON API cask.jws.json"), null);
+assert.equal(noteOf("==> Pouring node--24.1.0.arm64_tahoe.bottle.tar.gz"), "Pouring node");
+assert.equal(noteOf("==> Upgrading claude"), "Upgrading claude");
+assert.equal(noteOf("==> Upgrading 4 outdated packages:"), null);
+assert.equal(noteOf("==> Moving App 'Notion.app' to '/Applications/Notion.app'"), "Moving Notion.app to Applications");
+assert.equal(noteOf("  22.11.0 -> 24.1.0"), null);
 
 const clean = "Would remove: /Users/x/Library/Logs/Homebrew/node (64B)\nWould remove: /opt/homebrew/Cellar/node/25.0.0 (2,412 files, 81.4MB)";
 let c = blank(removable(clean), 1);

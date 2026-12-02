@@ -17,6 +17,7 @@ export type Job = {
   status: "queued" | "running" | "success" | "error";
   prog: Progress;
   seen: string[]; // packages `brew upgrade` has started, in order
+  note?: string; // what brew is doing right now ("Downloading Flow-v1.6.dmg"), from noteOf
 };
 export const pkgKey = (p: Pkg) => (p.cask ? "c:" : "f:") + p.name;
 export const REPO_URL = "https://github.com/nitishmalpotra/brew-store";
@@ -281,6 +282,7 @@ export function ActivityPopover({ open, jobs, onRemove, onDismiss }: { open: boo
               {j.status === "error" && <button className="b sm" onClick={() => onDismiss(j.id)}>Dismiss</button>}
             </div>
             {j.status === "running" && <JobBar job={j} />}
+            {j.status === "running" && j.note && <span className="ds">{j.note}</span>}
             {j.status !== "queued" && (
               <details open={j.status === "error"}>
                 <summary>Output</summary>
@@ -326,7 +328,7 @@ export function PackagePage({ pkg, state, job, installs, outdated, onAct }: {
       {pkg.desc && <p className="lede sel">{pkg.desc}</p>}
       <div className="pact">
         {job && live(job) ? (
-          <div className="prog"><JobBar job={job} /><span className="ds">{jobLabel(job)}</span></div>
+          <div className="prog"><JobBar job={job} /><span className="ds">{jobLabel(job)}</span>{job.status === "running" && job.note && <span className="ds">{job.note}</span>}</div>
         ) : (
           <>
             {job && <Status job={job} text="" />}

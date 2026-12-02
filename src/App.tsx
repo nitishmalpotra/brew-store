@@ -3,15 +3,25 @@ import { getCurrentWindow, ProgressBarStatus } from "@tauri-apps/api/window";
 import * as api from "./api";
 import type { Pkg } from "./api";
 import { categorize } from "./categories";
-import { blank, displayVersion, fraction, step, type Progress } from "./progress";
+import { blank, displayVersion, fraction, noteOf, step, type Progress } from "./progress";
 import {
   Activity, ActivityPopover, Bar, CommandPalette, Empty, Head, HomebrewPage, Icon, PackagePage, PermAlert, PkgRow, Seg, Setup, Sidebar,
-  jobLabel, openExternal, permIssues, pkgKey, REPO_URL, usePresence, type Action, type Job, type PkgState, type View,
+  openExternal, permIssues, pkgKey, REPO_URL, usePresence, type Action, type Job, type PkgState, type View,
 } from "./ui";
 
 const TITLES: Record<View, string> = { discover: "Discover", apps: "Apps", tools: "Command-line tools", updates: "Updates", adopt: "Ready to adopt", homebrew: "Homebrew" };
 const narrow = () => window.innerWidth <= 760;
 const okey = (o: { name: string; cask: boolean }) => (o.cask ? "c:" : "f:") + o.name;
+// Update all: brew downloads everything first, then upgrades one by one ("==> Upgrading <name>")
+const batchLabel = (b: Job) => {
+  if (b.status === "queued") return "Waiting for the current job";
+  const n = b.prog.total, k = b.seen.length;
+  const cur = b.seen[k - 1];
+  if (cur && !/^Download/.test(b.note ?? "")) return n ? `Updating ${cur}, ${Math.min(k, n)} of ${n}` : `Updating ${cur}`;
+  // downloading: every package brew has started so far is finished
+  const head = b.note ? "Downloading updates" : "Starting";
+  return n ? `${head}, ${Math.min(k, n)} of ${n} done` : head;
+};
 // per-viewer convenience: has the one-time App Management sheet been shown on this Mac?
 const PERM_SEEN = "perm-intro-v1";
 const seen = () => { try { return !!localStorage.getItem(PERM_SEEN); } catch { return false; } };
@@ -157,7 +167,7 @@ export default function App() {
           out.push(l.text);
           patch(j.id, (x) => {
             const up = l.text.match(/^==> Upgrading (\S+)$/);
-            return { ...x, lines: [...x.lines.slice(-400), l.text], prog: step(x.prog, l.text), seen: up ? [...x.seen, up[1]] : x.seen };
+            return { ...x, lines: [...x.lines.slice(-400), l.text], prog: step(x.prog, l.text), seen: up ? [...x.seen, up[1]] : x.seen, note: up ? undefined : noteOf(l.text) ?? x.note };
           });
         },
         (d) => done(d.success),
@@ -362,7 +372,8 @@ export default function App() {
         {batch && (
           <div className="prog wide">
             <Bar frac={bf} running={batch.status === "running"} label="Updating all packages" />
-            <span className="ds">{batch.seen.length ? `Updating ${batch.seen[batch.seen.length - 1]}, ${jobLabel(batch).replace(/^Updating /, "")}` : batch.status === "queued" ? "Waiting" : "Preparing"}</span>
+            <span className="ds">{batchLabel(batch)}</span>
+            {batch.status === "running" && batch.note && <span className="ds">{batch.note}</span>}
           </div>
         )}
         {updatePkgs.length ? (

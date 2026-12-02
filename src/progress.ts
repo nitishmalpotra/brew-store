@@ -1,7 +1,9 @@
 // ponytail: brew 7 prints no percentages when piped, so progress = steps seen / steps announced.
 // The total comes from a read-only dry run; each finished download (✔︎) and each pour / app move /
 // cleanup removal is one step. Unknown output leaves total at 0 → the UI shows an indeterminate ring.
-export type Progress = { total: number; phases: 1 | 2; got: number; put: number };
+// `sums` counts brew's "Upgrading N …" summaries: `brew upgrade` prints one for formulae, one for casks
+// and one for dependents, so after the first they add up instead of replacing each other.
+export type Progress = { total: number; phases: 1 | 2; got: number; put: number; sums?: number };
 
 export const blank = (total = 0, phases: 1 | 2 = 2): Progress => ({ total, phases, got: 0, put: 0 });
 
@@ -13,8 +15,8 @@ export const planned = (dryRun: string) =>
 export const removable = (dryRun: string) => (dryRun.match(/^Would remove: /gm) ?? []).length;
 
 export function step(p: Progress, line: string): Progress {
-  const m = line.match(/^==> Upgrading (\d+) outdated package/);
-  if (m) return { ...p, total: Number(m[1]) };
+  const m = line.match(/^==> Upgrading (\d+) (outdated package|dependent)/);
+  if (m) return { ...p, total: (p.sums ? p.total : 0) + Number(m[1]), sums: (p.sums ?? 0) + 1 };
   if (/^✔/.test(line) && !/Manifest|JSON API/.test(line)) return { ...p, got: p.got + 1 };
   if (/^(==> (Pouring|Moving App)|Removing: )/.test(line)) return { ...p, put: p.put + 1 };
   return p;
@@ -52,6 +54,22 @@ export function cleanupSizes(dryRun: string) {
   const total = dryRun.match(/would free approximately (\S+) of disk space/);
   if (total) s.downloads += Math.max(0, bytes(total[1]) - s.downloads - s.old - s.logs);
   return s;
+}
+
+/** What brew is doing right now, in a few words, from one output line; null for lines that say nothing new.
+ *  Brew prints no percentages when piped, so this is what tells a long download apart from a stall. */
+export function noteOf(line: string): string | null {
+  const file = (u: string) => decodeURIComponent(u.split(/[?#]/)[0].split("/").pop() || u);
+  let m: RegExpMatchArray | null;
+  if ((m = line.match(/^==> Downloading (\S+)/))) return `Downloading ${file(m[1])}`;
+  if ((m = line.match(/^==> Fetching downloads for: (.+)/))) return `Downloading ${m[1]}`;
+  if ((m = line.match(/^✔︎? ?(?:Bottle|Cask|Formula)?\s*(\S+)/)) && !/Manifest|JSON API/.test(line)) return `Downloaded ${m[1]}`;
+  if ((m = line.match(/^==> Pouring (.+?)--/))) return `Pouring ${m[1]}`;
+  if ((m = line.match(/^==> Upgrading (\S+)$/))) return `Upgrading ${m[1]}`;
+  if ((m = line.match(/^==> Installing Cask (\S+)/))) return `Installing ${m[1]}`;
+  if ((m = line.match(/^==> Moving App '([^']+)'/))) return `Moving ${m[1]} to Applications`;
+  if ((m = line.match(/^==> Removing App '([^']+)'/))) return `Removing the old ${m[1]}`;
+  return null;
 }
 
 /** Cask versions carry build ids after a comma ("7.37095.0,bc368c81…"); show the version part.
