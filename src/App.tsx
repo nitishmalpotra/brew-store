@@ -3,7 +3,7 @@ import { getCurrentWindow, ProgressBarStatus } from "@tauri-apps/api/window";
 import * as api from "./api";
 import type { Pkg } from "./api";
 import { categorize } from "./categories";
-import { blank, fraction, step, type Progress } from "./progress";
+import { blank, displayVersion, fraction, step, type Progress } from "./progress";
 import {
   Activity, ActivityPopover, Bar, CommandPalette, Empty, Head, HomebrewPage, Icon, PackagePage, PermAlert, PkgRow, Seg, Setup, Sidebar,
   jobLabel, openExternal, permIssues, pkgKey, REPO_URL, usePresence, type Action, type Job, type PkgState, type View,
@@ -370,7 +370,8 @@ export default function App() {
             <Head kind="t-upd"><span>Name</span><span>Installed</span><span>New</span><span /></Head>
             {updatePkgs.map((p) => {
               const o = outdatedByKey.get(pkgKey(p));
-              return <PkgRow key={pkgKey(p)} pkg={p} c={c} ctx="updates" kind="t-upd" cells={<><span className="num">{o?.installed}</span><span className="num">{o?.current}</span></>} />;
+              return <PkgRow key={pkgKey(p)} pkg={p} c={c} ctx="updates" kind="t-upd"
+                cells={<><span className="num cell" title={o?.installed}>{displayVersion(o?.installed)}</span><span className="num cell" title={o?.current}>{displayVersion(o?.current)}</span></>} />;
             })}
           </div>
         ) : <Empty title="Everything is up to date" sub="BrewStore checks again each time it opens." />}

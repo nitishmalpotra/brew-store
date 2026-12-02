@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { search, fmtBytes, installHomebrew, type Pkg, type BrewInfo, type Storage } from "./api";
-import { fraction, SETUP, setupStep, stepLabel, type Progress } from "./progress";
+import { displayVersion, fraction, SETUP, setupStep, stepLabel, type Progress } from "./progress";
 
 export type PkgState = "installed" | "outdated" | "available";
 export type View = "discover" | "apps" | "tools" | "updates" | "adopt" | "homebrew";
@@ -306,7 +306,7 @@ export function PackagePage({ pkg, state, job, installs, outdated, onAct }: {
   useEffect(() => setCopied(false), [pkg]);
   const cmd = `brew install${pkg.cask ? " --cask" : ""} ${pkg.name}`;
   const rows: [string, ReactNode][] = [
-    ["Version", outdated ? `${outdated.installed} installed, ${outdated.current} available` : pkg.version || "Unknown"],
+    ["Version", outdated ? `${displayVersion(outdated.installed)} installed, ${displayVersion(outdated.current)} available` : displayVersion(pkg.version) || "Unknown"],
     ["Type", pkg.cask ? "App" : "Command-line tool"],
   ];
   if (installs) rows.push(["Installs, 30 days", installs.toLocaleString("en")]);

@@ -1,6 +1,6 @@
 // Run: node src/progress.check.ts — lines below are real Homebrew 7.0.16 output.
 import assert from "node:assert/strict";
-import { blank, bytes, cleanupSizes, fraction, planned, removable, setupStep, step, stepLabel } from "./progress.ts";
+import { blank, bytes, cleanupSizes, displayVersion, fraction, planned, removable, setupStep, step, stepLabel } from "./progress.ts";
 
 const dry = "==> Would install 1 formula:\nimagemagick 7.1.2-36 (11.2MB)\n==> Would install 6 dependencies for imagemagick:\nfreetype  2.15.0";
 assert.equal(planned(dry), 7);
@@ -34,6 +34,12 @@ Would prune 3,410 files from: /Users/x/Library/Caches/Homebrew/uv
 assert.deepEqual(sizes, { downloads: 200e6 - 64 - 81.4e6, old: 81.4e6, logs: 64, files: 3 });
 assert.equal(sizes.downloads + sizes.old + sizes.logs, 200e6, "total matches what brew says it frees");
 assert.deepEqual(cleanupSizes(""), { downloads: 0, old: 0, logs: 0, files: 0 }, "nothing to clean");
+
+// versions: cask build ids are dropped, lists of installed versions are kept
+assert.equal(displayVersion("7.37095.0,bc368c81a9f2e18216834157a5e99"), "7.37095.0");
+assert.equal(displayVersion("1.2.4, 1.3.0"), "1.2.4, 1.3.0");
+assert.equal(displayVersion("26.1,25B78"), "26.1");
+assert.equal(displayVersion("4.1.1"), "4.1.1");
 console.log("progress: ok");
 
 // first-launch setup steps, from real install.sh output (NONINTERACTIVE, no tty → no colours)

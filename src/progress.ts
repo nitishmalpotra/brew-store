@@ -54,6 +54,10 @@ export function cleanupSizes(dryRun: string) {
   return s;
 }
 
+/** Cask versions carry build ids after a comma ("7.37095.0,bc368c81…"); show the version part.
+ *  Keeps the ", " brew uses between several installed versions. Full value goes in a tooltip. */
+export const displayVersion = (v = "") => v.replace(/,[^\s,]\S*/g, "");
+
 /** First-launch Homebrew setup, keyed to the official installer's own "==> …" lines, in order. */
 export const SETUP: { title: string; sub: string; at?: RegExp }[] = [
   { title: "Checking this Mac", sub: "Making sure this Mac can run Homebrew." },
