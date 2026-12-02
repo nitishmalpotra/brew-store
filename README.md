@@ -40,7 +40,7 @@ Homebrew is the package manager most Mac developers use — but it's terminal-on
 
 **Requires:** macOS on Apple Silicon (M1 or newer) and [Homebrew](https://brew.sh). If Homebrew is missing, the app installs it on first launch.
 
-1. Download **`BrewStore_0.5.0_aarch64.dmg`** from the [latest release](https://github.com/nitishmalpotra/brew-store/releases/latest).
+1. Download **`BrewStore_0.5.1_aarch64.dmg`** from the [latest release](https://github.com/nitishmalpotra/brew-store/releases/latest).
 2. Open the DMG and drag **BrewStore** into **Applications**.
 3. The app isn't notarized yet, so macOS blocks the first launch. Clear the download quarantine once:
 
