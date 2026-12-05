@@ -1,6 +1,6 @@
 [package]
 name = "brew-store"
-version = "0.5.1"
+version = "0.5.2"
 description = "A modern, native macOS GUI for Homebrew"
 authors = ["brew-store contributors"]
 edition = "2021"

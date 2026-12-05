@@ -40,15 +40,13 @@ Homebrew is the package manager most Mac developers use — but it's terminal-on
 
 **Requires:** macOS on Apple Silicon (M1 or newer) and [Homebrew](https://brew.sh). If Homebrew is missing, the app installs it on first launch.
 
-1. Download **`BrewStore_0.5.1_aarch64.dmg`** from the [latest release](https://github.com/nitishmalpotra/brew-store/releases/latest).
+1. Download **`BrewStore_0.5.2_aarch64.dmg`** from the [latest release](https://github.com/nitishmalpotra/brew-store/releases/latest).
 2. Open the DMG and drag **BrewStore** into **Applications**.
-3. The app isn't notarized yet, so macOS blocks the first launch. Clear the download quarantine once:
+3. The app isn't notarized yet, so macOS blocks the first launch with "Apple could not verify…". Click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Or clear the download quarantine from Terminal:
 
    ```bash
    xattr -cr /Applications/BrewStore.app
    ```
-
-   (Or open it, then go to **System Settings → Privacy & Security** and click **Open Anyway**.)
 4. Launch **BrewStore** from Launchpad or Spotlight.
 5. When asked, turn on BrewStore in **System Settings → Privacy & Security → App Management**. macOS requires this before any app can update other apps in Applications. You can check it later on the **Homebrew** page (bottom of the sidebar).
 
@@ -84,7 +82,7 @@ npm run tauri build    # produce the .app and .dmg in src-tauri/target/release/b
 
 ### Troubleshooting
 
-- **"BrewStore is damaged and can't be opened"** — that's the quarantine flag; run the `xattr -cr` command from step 3.
+- **"BrewStore is damaged and can't be opened"** — you have 0.5.1 or older, which macOS rejects outright. Download the latest release, or run the `xattr -cr` command from step 3.
 - **`cargo: command not found`** — run `source "$HOME/.cargo/env"` or open a new terminal.
 - **`xcrun: error: invalid active developer path`** — run `xcode-select --install`.
 - **App updates fail with "Operation not permitted"** — App Management is off. Turn on BrewStore in System Settings → Privacy & Security → App Management. Because the app isn't notarized yet, macOS may ask again after each update.
